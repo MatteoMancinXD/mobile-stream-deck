@@ -28,6 +28,9 @@ public sealed class DeckHub(
         return result;
     }
 
+    public Task<CommandResult> Clean() =>
+        ExecuteCommand(new CommandRequest(ActionType.Clean));
+
     public async Task<DeckState> SetMode(string modeId) =>
         await profileService.TrySetActiveModeAsync(modeId, Context.ConnectionAborted)
         ?? throw new HubException($"Unknown Mode '{modeId}'.");

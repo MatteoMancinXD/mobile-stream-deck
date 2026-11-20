@@ -1,0 +1,119 @@
+namespace MobileStreamDeck.Agent.Services;
+
+/// <summary>
+/// Summary of a deterministic Clean execution.
+/// </summary>
+public sealed record CleanSummary(
+    IReadOnlyList<string> TrimmedProcesses,
+    IReadOnlyList<string> ClosedProcesses,
+    IReadOnlyList<string> SkippedProtectedProcesses);
+
+/// <summary>
+/// Deterministic PC maintenance service: trims working sets on eligible processes and
+/// gracefully closes permitted clutter while respecting the Safety Whitelist.
+/// </summary>
+public sealed class CleanService(
+    IWindowProcessService windowProcesses,
+    DeckConfigurationService configuration)
+{
+    private static readonly HashSet<string> CriticalSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Idle", "System", "Registry", "Memory Compression",
+        "smss", "csrss", "wininit", "services", "lsass", "lsaiso",
+        "svchost", "winlogon", "dwm", "fontdrvhost", "explorer",
+        "conhost", "RuntimeBroker", "SearchHost", "StartMenuExperienceHost",
+        "ShellExperienceHost", "TextInputHost", "taskhostw", "sihost",
+        "ctfmon", "audiodg", "spoolsv", "WmiPrvSE", "dllhost", "ApplicationFrameHost"
+    };
+
+    public CleanSummary Execute(CancellationToken cancellationToken = default)
+    {
+        var whitelist = (configuration.Current.SafetyWhitelist ?? [])
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(NormalizeProcessName)
+            .Where(name => !string.IsNullOrEmpty(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var currentProcessId = Environment.ProcessId;
+        var trimmed = new List<string>();
+        var closed = new List<string>();
+        var skippedProtected = new List<string>();
+        var seenTrimmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenClosed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenProtected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var process in windowProcesses.GetRunningProcesses())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var normalizedName = NormalizeProcessName(process.ProcessName);
+            if (IsCriticalOrSelf(process, normalizedName, currentProcessId))
+            {
+                continue;
+            }
+
+            if (whitelist.Contains(normalizedName))
+            {
+                TryTrimAndRecord(process, normalizedName, trimmed, seenTrimmed);
+                if (process.HasMainWindow)
+                {
+                    RecordUnique(process.ProcessName, normalizedName, skippedProtected, seenProtected);
+                }
+
+                continue;
+            }
+
+            if (process.HasMainWindow)
+            {
+                if (windowProcesses.CloseMainWindow(process.ProcessId))
+                {
+                    RecordUnique(process.ProcessName, normalizedName, closed, seenClosed);
+                }
+
+                continue;
+            }
+
+            TryTrimAndRecord(process, normalizedName, trimmed, seenTrimmed);
+        }
+
+        return new CleanSummary(trimmed, closed, skippedProtected);
+    }
+
+    private void TryTrimAndRecord(
+        ProcessSnapshot process,
+        string normalizedName,
+        List<string> trimmed,
+        HashSet<string> seenTrimmed)
+    {
+        if (windowProcesses.TrimWorkingSet(process.ProcessId))
+        {
+            RecordUnique(process.ProcessName, normalizedName, trimmed, seenTrimmed);
+        }
+    }
+
+    private static void RecordUnique(
+        string displayName,
+        string normalizedName,
+        List<string> target,
+        HashSet<string> seen)
+    {
+        if (seen.Add(normalizedName))
+        {
+            target.Add(displayName);
+        }
+    }
+
+    private static bool IsCriticalOrSelf(ProcessSnapshot process, string normalizedName, int currentProcessId) =>
+        process.ProcessId == currentProcessId ||
+        process.ProcessId <= 4 ||
+        process.SessionId == 0 ||
+        CriticalSystemProcesses.Contains(normalizedName);
+
+    private static string NormalizeProcessName(string name)
+    {
+        var fileName = Path.GetFileName(name.Trim());
+        return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? fileName[..^4]
+            : fileName;
+    }
+}

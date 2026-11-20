@@ -264,6 +264,119 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal("gaming", state!.ActiveModeId);
     }
 
+    [Fact]
+    public async Task Clean_ViaHttpRequiresPairingToken_AndReturnsStructuredSummary()
+    {
+        SeedConfiguration(Token);
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(101, "notepad", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(102, "chrome", HasMainWindow: true, SessionId: 1)
+        ]);
+        using var agent = StartAgent(windowProcesses);
+
+        var unauthResponse = await agent.CreateClient().PostAsync("/api/deck/clean", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthResponse.StatusCode);
+
+        var client = AuthorizedClient(agent);
+        var state = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.Contains(state!.Buttons, b => b.Command.Action == ActionType.Clean);
+
+        var cleanResponse = await client.PostAsync("/api/deck/clean", null);
+        Assert.Equal(HttpStatusCode.OK, cleanResponse.StatusCode);
+
+        var result = await cleanResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(ActionType.Clean, result.Action);
+        Assert.Equal([102], windowProcesses.TrimmedProcessIds);
+        Assert.Equal([101], windowProcesses.ClosedProcessIds);
+
+        using var json = System.Text.Json.JsonDocument.Parse(await cleanResponse.Content.ReadAsStringAsync());
+        var data = json.RootElement.GetProperty("data");
+        Assert.Equal(["notepad"], data.GetProperty("closedProcesses").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["chrome"], data.GetProperty("skippedProtectedProcesses").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public async Task Clean_ViaCommandsEndpointAndWebTester_IsExposed()
+    {
+        SeedConfiguration(Token);
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(101, "notepad", HasMainWindow: true, SessionId: 1)
+        ]);
+        using var agent = StartAgent(windowProcesses);
+
+        var html = await agent.CreateClient().GetStringAsync("/");
+        Assert.Contains("id=\"cleanBtn\"", html);
+        Assert.Contains("/api/deck/clean", html);
+
+        var commandResponse = await AuthorizedClient(agent).PostAsJsonAsync(
+            "/api/commands",
+            new CommandRequest(ActionType.Clean));
+        Assert.Equal(HttpStatusCode.OK, commandResponse.StatusCode);
+
+        var result = await commandResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.True(result!.Success);
+        Assert.Equal(ActionType.Clean, result.Action);
+        Assert.Equal([101], windowProcesses.ClosedProcessIds);
+    }
+
+    [Fact]
+    public async Task Clean_OverSignalRHub_ExecutesCleanAndBroadcastsCommandExecuted()
+    {
+        SeedConfiguration(Token);
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(101, "notepad", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(102, "chrome", HasMainWindow: true, SessionId: 1)
+        ]);
+        using var agent = StartAgent(windowProcesses);
+        _ = agent.Server;
+
+        var wsClient = agent.Server.CreateWebSocketClient();
+        using var socket = await wsClient.ConnectAsync(
+            new Uri($"ws://localhost/hubs/deck?access_token={Token}"),
+            CancellationToken.None);
+
+        const char RecordSeparator = '\u001e';
+        async Task SendSignalRAsync(string jsonPayload)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(jsonPayload + RecordSeparator);
+            await socket.SendAsync(bytes, System.Net.WebSockets.WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+        }
+
+        async Task<string> ReceiveFramesAsync()
+        {
+            var buffer = new byte[8192];
+            var sb = new System.Text.StringBuilder();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!sb.ToString().Contains("\"invocationId\":\"clean-1\"", StringComparison.Ordinal))
+            {
+                var segment = await socket.ReceiveAsync(buffer, cts.Token);
+                sb.Append(System.Text.Encoding.UTF8.GetString(buffer, 0, segment.Count));
+                if (segment.MessageType == System.Net.WebSockets.WebSocketMessageType.Close)
+                {
+                    break;
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        await SendSignalRAsync("""{"protocol":"json","version":1}""");
+        await SendSignalRAsync("""{"type":1,"invocationId":"clean-1","target":"Clean","arguments":[]}""");
+
+        var frames = await ReceiveFramesAsync();
+        Assert.Contains("\"target\":\"CommandExecuted\"", frames);
+        Assert.Contains("\"invocationId\":\"clean-1\"", frames);
+        Assert.Contains("\"notepad\"", frames);
+        Assert.Contains("\"chrome\"", frames);
+        Assert.Equal([101], windowProcesses.ClosedProcessIds);
+        Assert.Equal([102], windowProcesses.TrimmedProcessIds);
+    }
+
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)
     {
         var client = agent.CreateClient();
@@ -274,7 +387,7 @@ public sealed class PcAgentHttpTests : IDisposable
     private void SeedConfiguration(string pairingToken) =>
         File.WriteAllText(ConfigPath, $$"""{ "pairingToken": "{{pairingToken}}" }""");
 
-    private WebApplicationFactory<Program> StartAgent() =>
+    private WebApplicationFactory<Program> StartAgent(IWindowProcessService? windowProcesses = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("DeckConfiguration:Path", ConfigPath);
@@ -283,8 +396,29 @@ public sealed class PcAgentHttpTests : IDisposable
                 services.AddSingleton<IProcessLauncher, NoOpProcessLauncher>();
                 services.AddSingleton<IInputSender, NoOpInputSender>();
                 services.AddSingleton<ISystemActions, NoOpSystemActions>();
+                services.AddSingleton<IWindowProcessService>(windowProcesses ?? new FakeWindowProcessService([]));
             });
         });
+
+    private sealed class FakeWindowProcessService(IReadOnlyList<ProcessSnapshot> processes) : IWindowProcessService
+    {
+        public List<int> TrimmedProcessIds { get; } = [];
+        public List<int> ClosedProcessIds { get; } = [];
+
+        public IReadOnlyList<ProcessSnapshot> GetRunningProcesses() => processes;
+
+        public bool TrimWorkingSet(int processId)
+        {
+            TrimmedProcessIds.Add(processId);
+            return true;
+        }
+
+        public bool CloseMainWindow(int processId)
+        {
+            ClosedProcessIds.Add(processId);
+            return true;
+        }
+    }
 
     private sealed class NoOpProcessLauncher : IProcessLauncher
     {

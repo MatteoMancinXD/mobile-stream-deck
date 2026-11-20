@@ -29,6 +29,25 @@ public interface IProcessLauncher
     bool Start(string fileName, string? arguments = null, bool useShellExecute = true);
 }
 
+/// <summary>
+/// Snapshot of a running OS process observed at the <see cref="IWindowProcessService"/> boundary.
+/// </summary>
+public sealed record ProcessSnapshot(
+    int ProcessId,
+    string ProcessName,
+    bool HasMainWindow,
+    int SessionId);
+
+/// <summary>
+/// Abstraction over Windows process enumeration, working-set trimming, and graceful window closing.
+/// </summary>
+public interface IWindowProcessService
+{
+    IReadOnlyList<ProcessSnapshot> GetRunningProcesses();
+    bool TrimWorkingSet(int processId);
+    bool CloseMainWindow(int processId);
+}
+
 public sealed record SystemStatsSnapshot(
     string MachineName,
     double WorkingSetMb,
@@ -92,5 +111,60 @@ public sealed class DefaultProcessLauncher : IProcessLauncher
         };
 
         return Process.Start(startInfo) is not null;
+    }
+}
+
+public sealed class WindowsWindowProcessService : IWindowProcessService
+{
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSizeEx(
+        nint hProcess,
+        nint dwMinimumWorkingSetSize,
+        nint dwMaximumWorkingSetSize,
+        uint flags);
+
+    public IReadOnlyList<ProcessSnapshot> GetRunningProcesses()
+    {
+        var snapshots = new List<ProcessSnapshot>();
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    snapshots.Add(new ProcessSnapshot(
+                        process.Id,
+                        process.ProcessName,
+                        process.MainWindowHandle != nint.Zero,
+                        process.SessionId));
+                }
+                catch
+                {
+                    // Processes that exit or deny access during enumeration are skipped.
+                }
+            }
+        }
+
+        return snapshots;
+    }
+
+    public bool TrimWorkingSet(int processId) =>
+        OperatingSystem.IsWindows() &&
+        TryWithProcess(processId, static process => SetProcessWorkingSetSizeEx(process.Handle, -1, -1, 0));
+
+    public bool CloseMainWindow(int processId) =>
+        TryWithProcess(processId, static process => process.CloseMainWindow());
+
+    private static bool TryWithProcess(int processId, Func<Process, bool> action)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return action(process);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

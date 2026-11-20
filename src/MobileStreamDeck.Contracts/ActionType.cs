@@ -20,5 +20,7 @@ public enum ActionType
     LockScreen,
     GetSystemStats,
     /// <summary>Activates a single exclusive Mode; requires the <c>modeId</c> parameter.</summary>
-    SetMode
+    SetMode,
+    /// <summary>Reclaims unused working-set memory and gracefully closes permitted desktop clutter.</summary>
+    Clean
 }

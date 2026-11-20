@@ -18,14 +18,17 @@ builder.Services.AddCors(options =>
 builder.Services.AddSingleton<IInputSender, WindowsInputSender>();
 builder.Services.AddSingleton<ISystemActions, WindowsSystemActions>();
 builder.Services.AddSingleton<IProcessLauncher, DefaultProcessLauncher>();
+builder.Services.AddSingleton<IWindowProcessService, WindowsWindowProcessService>();
 
 builder.Services.AddSingleton<ICommandHandler, MediaVolumeCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, KeyComboCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, LaunchAppCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SystemCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SetModeCommandHandler>();
+builder.Services.AddSingleton<ICommandHandler, CleanCommandHandler>();
 
 builder.Services.AddSingleton<CommandDispatcher>();
+builder.Services.AddSingleton<CleanService>();
 builder.Services.AddSingleton<DeckProfileService>();
 builder.Services.AddSingleton(_ => new DeckConfigurationService(
     builder.Configuration["DeckConfiguration:Path"] ??
@@ -64,6 +67,9 @@ app.MapPut("/api/deck/configuration", (DeckConfiguration update, DeckConfigurati
     configuration.TryUpdate(update) is { } error
         ? Results.BadRequest(new { error })
         : Results.Ok(configuration.Current));
+
+app.MapPost("/api/deck/clean", async (CommandDispatcher dispatcher, CancellationToken ct) =>
+    Results.Ok(await dispatcher.DispatchAsync(new CommandRequest(ActionType.Clean), ct)));
 
 app.MapPost("/api/commands", async (CommandRequest request, CommandDispatcher dispatcher, CancellationToken ct) =>
     Results.Ok(await dispatcher.DispatchAsync(request, ct)));

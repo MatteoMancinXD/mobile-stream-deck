@@ -93,6 +93,7 @@ internal static class DefaultDeckCatalog
         new("vol-mute", "Mute", "volume_off", new CommandRequest(ActionType.VolumeMute), Order: 3, Category: "Media", AccentColorHex: "#F43F5E"),
         new("media-play", "Play / Pause", "play_pause", new CommandRequest(ActionType.MediaPlayPause), Order: 4, Category: "Media", AccentColorHex: "#10B981"),
         new("media-next", "Next Track", "skip_next", new CommandRequest(ActionType.MediaNext), Order: 5, Category: "Media", AccentColorHex: "#10B981"),
+        new("sys-clean", "Clean", "cleaning_services", new CommandRequest(ActionType.Clean), Order: 80, Category: "System", AccentColorHex: "#10B981"),
         new("sys-stats", "System Stats", "monitoring", new CommandRequest(ActionType.GetSystemStats), Order: 90, Category: "System", AccentColorHex: "#A855F7"),
         new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "System", AccentColorHex: "#EF4444")
     ];
