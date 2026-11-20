@@ -1,30 +1,25 @@
+using Microsoft.AspNetCore.SignalR;
+using MobileStreamDeck.Agent.Hubs;
 using MobileStreamDeck.Contracts;
 
 namespace MobileStreamDeck.Agent.Services;
 
 /// <summary>
-/// Manages base buttons, composable modes (Gaming, Dev, Studio), and computes the active <see cref="DeckState"/>.
+/// Tracks the single active Mode (ADR-0003), computes the <see cref="DeckState"/> from the
+/// Deck Configuration's Mode definitions and broadcasts every change to connected clients.
 /// </summary>
-public sealed class DeckProfileService
+public sealed class DeckProfileService(
+    DeckConfigurationService configuration,
+    IHubContext<DeckHub, IDeckHubClient> hub)
 {
+    private static readonly DeckModeSummary IdleSummary =
+        new(DeckModeIds.Idle, "Idle", "power_settings_new", "Nessuna Mode attiva", IsActive: false);
+
+    private static readonly IReadOnlyList<DeckButton> BaseButtons = DefaultDeckCatalog.CreateBaseButtons();
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<DeckButton>> ModeButtons = DefaultDeckCatalog.CreateModeButtons();
+
     private readonly object _sync = new();
-    private readonly IReadOnlyList<DeckButton> _baseButtons;
-    private readonly IReadOnlyDictionary<string, DeckMode> _modes;
-    private readonly List<string> _activeModeIds = [];
-
-    public DeckProfileService()
-        : this(DefaultDeckCatalog.CreateBaseButtons(), DefaultDeckCatalog.CreateModes())
-    {
-    }
-
-    private DeckProfileService(IEnumerable<DeckButton> baseButtons, IEnumerable<DeckMode> modes)
-    {
-        _baseButtons = baseButtons.ToList();
-        _modes = modes.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
-    }
-
-    public static DeckProfileService CreateCustom(IEnumerable<DeckButton> baseButtons, IEnumerable<DeckMode> modes) =>
-        new(baseButtons, modes);
+    private string _activeModeId = DeckModeIds.Idle;
 
     public DeckState GetCurrentState()
     {
@@ -34,88 +29,57 @@ public sealed class DeckProfileService
         }
     }
 
-    public async Task<(DeckState State, IReadOnlyList<CommandResult> ActivationResults)> SetActiveModesAsync(
-        IEnumerable<string> modeIds,
-        CommandDispatcher dispatcher,
-        CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Makes <paramref name="modeId"/> the only active Mode and broadcasts the new state.
+    /// </summary>
+    /// <returns>The new state, or <c>null</c> when <paramref name="modeId"/> is not a known Mode.</returns>
+    public async Task<DeckState?> TrySetActiveModeAsync(string modeId, CancellationToken cancellationToken = default)
     {
-        List<CommandRequest> actionsToRun = [];
+        var canonicalId = ResolveModeId(modeId);
+        if (canonicalId is null)
+        {
+            return null;
+        }
 
+        DeckState state;
         lock (_sync)
         {
-            var normalized = modeIds
-                .Where(id => _modes.ContainsKey(id))
-                .Select(id => _modes[id].Id)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var newlyActivated = normalized
-                .Where(id => !_activeModeIds.Contains(id, StringComparer.OrdinalIgnoreCase))
-                .ToList();
-
-            _activeModeIds.Clear();
-            _activeModeIds.AddRange(normalized);
-
-            foreach (var modeId in newlyActivated)
-            {
-                var mode = _modes[modeId];
-                if (mode.OnActivateActions is { Count: > 0 })
-                {
-                    actionsToRun.AddRange(mode.OnActivateActions);
-                }
-            }
+            _activeModeId = canonicalId;
+            state = BuildStateLocked();
         }
 
-        var results = new List<CommandResult>(actionsToRun.Count);
-        foreach (var action in actionsToRun)
+        await hub.Clients.All.DeckStateChanged(state);
+        return state;
+    }
+
+    private string? ResolveModeId(string modeId)
+    {
+        if (string.Equals(modeId, DeckModeIds.Idle, StringComparison.OrdinalIgnoreCase))
         {
-            results.Add(await dispatcher.DispatchAsync(action, cancellationToken));
+            return DeckModeIds.Idle;
         }
 
-        lock (_sync)
-        {
-            return (BuildStateLocked(), results);
-        }
+        return configuration.Current.Modes
+            .FirstOrDefault(m => string.Equals(m.Id, modeId, StringComparison.OrdinalIgnoreCase))
+            ?.Id;
     }
 
     private DeckState BuildStateLocked()
     {
-        var merged = new Dictionary<string, DeckButton>(StringComparer.OrdinalIgnoreCase);
+        var buttons = ModeButtons.TryGetValue(_activeModeId, out var modeButtons)
+            ? BaseButtons.Concat(modeButtons)
+            : BaseButtons;
 
-        foreach (var button in _baseButtons)
-        {
-            merged[button.Id] = button;
-        }
-
-        foreach (var modeId in _activeModeIds)
-        {
-            if (_modes.TryGetValue(modeId, out var mode) && mode.Buttons is not null)
-            {
-                foreach (var button in mode.Buttons)
-                {
-                    merged[button.Id] = button;
-                }
-            }
-        }
-
-        var orderedButtons = merged.Values
-            .OrderBy(b => b.Order)
-            .ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var summaries = _modes.Values
-            .Select(m => new DeckModeSummary(
-                m.Id,
-                m.Name,
-                m.Icon,
-                m.Description,
-                _activeModeIds.Contains(m.Id, StringComparer.OrdinalIgnoreCase)))
+        var modes = configuration.Current.Modes
+            .Select(m => new DeckModeSummary(m.Id, m.Name, m.Icon, m.Description, IsActive: false))
+            .Prepend(IdleSummary)
+            .Select(m => m with { IsActive = string.Equals(m.Id, _activeModeId, StringComparison.OrdinalIgnoreCase) })
             .ToList();
 
         return new DeckState(
-            _activeModeIds.ToList(),
-            summaries,
-            orderedButtons,
+            _activeModeId,
+            modes,
+            buttons.OrderBy(b => b.Order).ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase).ToList(),
             DateTimeOffset.UtcNow);
     }
 }
@@ -133,53 +97,28 @@ internal static class DefaultDeckCatalog
         new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "System", AccentColorHex: "#EF4444")
     ];
 
-    public static IReadOnlyList<DeckMode> CreateModes() =>
-    [
-        new(
-            Id: "dev",
-            Name: "Dev",
-            Icon: "code",
-            Description: "Workspace di sviluppo: VS Code, Terminale e shortcut rapidi",
-            OnActivateActions:
+    /// <summary>
+    /// Mode-specific quick-action buttons shown only while that Mode is active.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<DeckButton>> CreateModeButtons() =>
+        new Dictionary<string, IReadOnlyList<DeckButton>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [DeckModeIds.Dev] =
             [
-                new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "vscode" }),
-                new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "terminal" })
+                new("dev-terminal", "Terminal", "terminal", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "terminal" }), Order: 21, Category: "DEV", AccentColorHex: "#3B82F6"),
+                new("dev-mic-mute", "Mic Mute", "mic_off", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "CTRL+SHIFT+M" }), Order: 22, Category: "DEV", AccentColorHex: "#F59E0B")
             ],
-            Buttons:
-            [
-                new("dev-vscode", "VS Code", "code", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "vscode" }), Order: 20, Category: "Dev", AccentColorHex: "#3B82F6"),
-                new("dev-terminal", "Terminal", "terminal", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "terminal" }), Order: 21, Category: "Dev", AccentColorHex: "#3B82F6"),
-                new("dev-mic-mute", "Mic Mute", "mic_off", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "CTRL+SHIFT+M" }), Order: 22, Category: "Dev", AccentColorHex: "#F59E0B")
-            ]),
-        new(
-            Id: "gaming",
-            Name: "Gaming",
-            Icon: "sports_esports",
-            Description: "Setup Gaming: Discord, Spotify e controlli rapidi in-game",
-            OnActivateActions:
-            [
-                new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "discord" })
-            ],
-            Buttons:
+            [DeckModeIds.Gaming] =
             [
                 new("game-discord", "Discord", "chat", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "discord" }), Order: 30, Category: "Gaming", AccentColorHex: "#6366F1"),
                 new("game-spotify", "Spotify", "music_note", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "spotify" }), Order: 31, Category: "Gaming", AccentColorHex: "#22C55E"),
                 new("game-overlay", "Game Bar", "videogame_asset", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "WIN+G" }), Order: 32, Category: "Gaming", AccentColorHex: "#6366F1")
-            ]),
-        new(
-            Id: "studio",
-            Name: "Studio",
-            Icon: "school",
-            Description: "Modalità Studio: focus, musica e appunti",
-            OnActivateActions:
-            [
-                new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "spotify" })
             ],
-            Buttons:
+            [DeckModeIds.Studio] =
             [
                 new("studio-notes", "Notes", "edit_note", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "notepad" }), Order: 40, Category: "Studio", AccentColorHex: "#14B8A6"),
                 new("studio-calc", "Calculator", "calculate", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "calculator" }), Order: 41, Category: "Studio", AccentColorHex: "#14B8A6"),
                 new("studio-desktop", "Show Desktop", "desktop_windows", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "WIN+D" }), Order: 42, Category: "Studio", AccentColorHex: "#14B8A6")
-            ])
-    ];
+            ]
+        };
 }

@@ -19,5 +19,6 @@ public enum ActionType
     KeyCombo,
     LockScreen,
     GetSystemStats,
-    SetModes
+    /// <summary>Activates a single exclusive Mode; requires the <c>modeId</c> parameter.</summary>
+    SetMode
 }

@@ -13,19 +13,7 @@ public sealed record DeckButton(
     string? AccentColorHex = null);
 
 /// <summary>
-/// Represents a composable mode/profile layer (e.g., Gaming, Dev, Studio)
-/// that can run startup actions and contribute buttons to the active deck.
-/// </summary>
-public sealed record DeckMode(
-    string Id,
-    string Name,
-    string Icon,
-    string? Description = null,
-    IReadOnlyList<CommandRequest>? OnActivateActions = null,
-    IReadOnlyList<DeckButton>? Buttons = null);
-
-/// <summary>
-/// Lightweight summary of a mode and whether it is currently active.
+/// Lightweight summary of a Mode and whether it is the currently active one.
 /// </summary>
 public sealed record DeckModeSummary(
     string Id,
@@ -36,9 +24,15 @@ public sealed record DeckModeSummary(
 
 /// <summary>
 /// Snapshot of the current deck state sent to connected clients.
+/// Exactly one Mode is active at a time; <see cref="DeckModeIds.Idle"/> when none is (ADR-0003).
 /// </summary>
 public sealed record DeckState(
-    IReadOnlyList<string> ActiveModeIds,
+    string ActiveModeId,
     IReadOnlyList<DeckModeSummary> AvailableModes,
     IReadOnlyList<DeckButton> Buttons,
     DateTimeOffset UpdatedAt);
+
+/// <summary>
+/// Request to make <paramref name="ModeId"/> the single active Mode (use <see cref="DeckModeIds.Idle"/> to leave all Modes).
+/// </summary>
+public sealed record SetModeRequest(string ModeId);

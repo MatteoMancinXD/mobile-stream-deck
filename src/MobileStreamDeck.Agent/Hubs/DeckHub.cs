@@ -4,9 +4,13 @@ using MobileStreamDeck.Contracts;
 
 namespace MobileStreamDeck.Agent.Hubs;
 
+/// <summary>
+/// SignalR hub for Deck clients. Connections are authorized by <c>PairingTokenMiddleware</c>.
+/// </summary>
 public sealed class DeckHub(
     CommandDispatcher dispatcher,
-    DeckProfileService profileService) : Hub<IDeckHubClient>
+    DeckProfileService profileService,
+    DeckConfigurationService configuration) : Hub<IDeckHubClient>
 {
     public override async Task OnConnectedAsync()
     {
@@ -19,43 +23,19 @@ public sealed class DeckHub(
 
     public async Task<CommandResult> ExecuteCommand(CommandRequest request)
     {
-        if (request.Action == ActionType.SetModes)
-        {
-            var modeIds = request.Parameters is not null &&
-                          request.Parameters.TryGetValue("modeIds", out var rawModes)
-                ? rawModes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                : [];
-
-            var (state, _) = await profileService.SetActiveModesAsync(modeIds, dispatcher, Context.ConnectionAborted);
-            await Clients.All.DeckStateChanged(state);
-
-            var modeResult = CommandResult.Ok(
-                request.ResolveCommandId(),
-                ActionType.SetModes,
-                $"Active modes: {(state.ActiveModeIds.Count == 0 ? "none" : string.Join(", ", state.ActiveModeIds))}");
-
-            await Clients.Caller.CommandExecuted(modeResult);
-            return modeResult;
-        }
-
         var result = await dispatcher.DispatchAsync(request, Context.ConnectionAborted);
         await Clients.Caller.CommandExecuted(result);
         return result;
     }
 
-    public async Task<DeckState> SetActiveModes(string[] modeIds)
-    {
-        var (state, activationResults) = await profileService.SetActiveModesAsync(
-            modeIds,
-            dispatcher,
-            Context.ConnectionAborted);
+    public async Task<DeckState> SetMode(string modeId) =>
+        await profileService.TrySetActiveModeAsync(modeId, Context.ConnectionAborted)
+        ?? throw new HubException($"Unknown Mode '{modeId}'.");
 
-        foreach (var result in activationResults)
-        {
-            await Clients.Caller.CommandExecuted(result);
-        }
+    public DeckConfiguration GetConfiguration() => configuration.Current;
 
-        await Clients.All.DeckStateChanged(state);
-        return state;
-    }
+    public DeckConfiguration UpdateConfiguration(DeckConfiguration update) =>
+        configuration.TryUpdate(update) is { } error
+            ? throw new HubException(error)
+            : configuration.Current;
 }

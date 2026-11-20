@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.SignalR;
 using MobileStreamDeck.Agent.Hubs;
+using MobileStreamDeck.Agent.Security;
 using MobileStreamDeck.Agent.Services;
 using MobileStreamDeck.Agent.Services.Handlers;
 using MobileStreamDeck.Contracts;
@@ -23,55 +23,50 @@ builder.Services.AddSingleton<ICommandHandler, MediaVolumeCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, KeyComboCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, LaunchAppCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SystemCommandHandler>();
+builder.Services.AddSingleton<ICommandHandler, SetModeCommandHandler>();
 
 builder.Services.AddSingleton<CommandDispatcher>();
 builder.Services.AddSingleton<DeckProfileService>();
+builder.Services.AddSingleton(_ => new DeckConfigurationService(
+    builder.Configuration["DeckConfiguration:Path"] ??
+    Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "MobileStreamDeck",
+        "deck-configuration.json")));
 
 var app = builder.Build();
+
+var deckConfiguration = app.Services.GetRequiredService<DeckConfigurationService>();
+app.Logger.LogInformation(
+    "Deck Configuration: {Path} — Pairing Token: {PairingToken}",
+    deckConfiguration.FilePath,
+    deckConfiguration.Current.PairingToken);
 
 app.UseCors();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseMiddleware<PairingTokenMiddleware>();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "MobileStreamDeck.Agent" }));
 
 app.MapGet("/api/deck/state", (DeckProfileService profiles) =>
     Results.Ok(profiles.GetCurrentState()));
 
-app.MapPost("/api/deck/modes", async (
-    string[] modeIds,
-    DeckProfileService profiles,
-    CommandDispatcher dispatcher,
-    IHubContext<DeckHub, IDeckHubClient> hub,
-    CancellationToken ct) =>
-{
-    var (state, results) = await profiles.SetActiveModesAsync(modeIds, dispatcher, ct);
-    await hub.Clients.All.DeckStateChanged(state);
-    return Results.Ok(new { state, activationResults = results });
-});
+app.MapPost("/api/deck/mode", async (SetModeRequest request, DeckProfileService profiles, CancellationToken ct) =>
+    await profiles.TrySetActiveModeAsync(request.ModeId, ct) is { } state
+        ? Results.Ok(state)
+        : Results.BadRequest(new { error = $"Unknown Mode '{request.ModeId}'." }));
 
-app.MapPost("/api/commands", async (
-    CommandRequest request,
-    CommandDispatcher dispatcher,
-    DeckProfileService profiles,
-    IHubContext<DeckHub, IDeckHubClient> hub,
-    CancellationToken ct) =>
-{
-    if (request.Action == ActionType.SetModes)
-    {
-        var modeIds = request.Parameters is not null &&
-                      request.Parameters.TryGetValue("modeIds", out var rawModes)
-            ? rawModes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : [];
+app.MapGet("/api/deck/configuration", (DeckConfigurationService configuration) =>
+    Results.Ok(configuration.Current));
 
-        var (state, _) = await profiles.SetActiveModesAsync(modeIds, dispatcher, ct);
-        await hub.Clients.All.DeckStateChanged(state);
-        return Results.Ok(CommandResult.Ok(request.ResolveCommandId(), ActionType.SetModes, "Modes updated"));
-    }
+app.MapPut("/api/deck/configuration", (DeckConfiguration update, DeckConfigurationService configuration) =>
+    configuration.TryUpdate(update) is { } error
+        ? Results.BadRequest(new { error })
+        : Results.Ok(configuration.Current));
 
-    var result = await dispatcher.DispatchAsync(request, ct);
-    return Results.Ok(result);
-});
+app.MapPost("/api/commands", async (CommandRequest request, CommandDispatcher dispatcher, CancellationToken ct) =>
+    Results.Ok(await dispatcher.DispatchAsync(request, ct)));
 
 app.MapHub<DeckHub>(DeckHubContract.HubRoute);
 

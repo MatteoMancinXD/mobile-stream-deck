@@ -12,6 +12,8 @@
       --muted: #94a3b8;
       --border: #334155;
       --accent: #38bdf8;
+      --danger: #f43f5e;
+      --ok: #10b981;
     }
     * { box-sizing: border-box; }
     body {
@@ -25,6 +27,78 @@
     }
     h1 { margin: 0 0 6px; font-size: 1.5rem; }
     .sub { color: var(--muted); margin-bottom: 20px; font-size: 0.9rem; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 20px;
+    }
+    .token-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      flex: 1 1 360px;
+    }
+    .token-form label {
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .token-form input {
+      flex: 1 1 200px;
+      min-width: 160px;
+      background: #020617;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88rem;
+    }
+    .btn-primary, .btn-ghost {
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      font-size: 0.88rem;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #020617;
+      border-color: var(--accent);
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+    }
+    .status-pill {
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #020617;
+      color: var(--muted);
+    }
+    .status-pill.ok { color: var(--ok); border-color: rgba(16, 185, 129, 0.45); }
+    .status-pill.err { color: var(--danger); border-color: rgba(244, 63, 94, 0.45); }
+    .active-mode-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 0.95rem;
+      color: var(--muted);
+    }
+    .active-mode-bar strong { color: var(--accent); }
     .modes {
       display: flex;
       gap: 10px;
@@ -86,15 +160,46 @@
 </head>
 <body>
   <h1>Mobile Stream Deck — Agent Tester</h1>
-  <div class="sub">Test locale via HTTP/JSON (compatibile con lo stesso contratto SignalR dell'app Android).</div>
+  <div class="sub">Test locale via HTTP/JSON protetto da Pairing Token (stesso contratto dell'app Android).</div>
+
+  <div class="toolbar">
+    <form class="token-form" id="tokenForm">
+      <label for="tokenInput">Pairing Token</label>
+      <input id="tokenInput" type="password" autocomplete="off" placeholder="Incolla il Pairing Token del PC Agent" />
+      <button class="btn-primary" type="submit">Salva e Connetti</button>
+      <button class="btn-ghost" type="button" id="clearTokenBtn">Cancella</button>
+    </form>
+    <span class="status-pill" id="authStatus">Non autenticato</span>
+  </div>
+
+  <div class="active-mode-bar">
+    <span>Mode attiva:</span>
+    <strong id="activeModeLabel">—</strong>
+  </div>
 
   <div class="modes" id="modes"></div>
   <div class="grid" id="grid"></div>
   <div class="log" id="log">Avvio...</div>
 
   <script>
+    const TOKEN_STORAGE_KEY = 'msd.pairingToken';
     let currentState = null;
     let hasLogged = false;
+
+    function getToken() {
+      return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    }
+
+    function setToken(token) {
+      if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      else localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+
+    function setAuthStatus(text, kind) {
+      const pill = document.getElementById('authStatus');
+      pill.textContent = text;
+      pill.className = `status-pill ${kind || ''}`.trim();
+    }
 
     function appendLog(msg) {
       const log = document.getElementById('log');
@@ -108,34 +213,55 @@
       }
     }
 
+    async function apiFetch(url, options = {}) {
+      const token = getToken();
+      const headers = new Headers(options.headers || {});
+      if (token) {
+        headers.set('X-Pairing-Token', token);
+      }
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        setAuthStatus('Token non valido o mancante', 'err');
+        throw new Error('401 Unauthorized — inserisci un Pairing Token valido.');
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      setAuthStatus('Autenticato', 'ok');
+      return res;
+    }
+
     async function loadState() {
+      if (!getToken()) {
+        currentState = null;
+        render();
+        setAuthStatus('Token richiesto', 'err');
+        appendLog('Inserisci il Pairing Token stampato nei log del PC Agent per caricare il Deck.');
+        return;
+      }
+
       try {
-        const res = await fetch('/api/deck/state');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await apiFetch('/api/deck/state');
         currentState = await res.json();
         render();
-        appendLog(`Stato caricato (${currentState.buttons.length} pulsanti, ${currentState.availableModes.length} modalità).`);
+        appendLog(`Stato caricato (Mode: ${currentState.activeModeId}, ${currentState.buttons.length} pulsanti).`);
       } catch (err) {
+        currentState = null;
+        render();
         appendLog(`ERRORE: ${err.message}`);
       }
     }
 
-    async function toggleMode(modeId) {
+    async function selectMode(modeId) {
       try {
-        const active = new Set(currentState.activeModeIds || []);
-        if (active.has(modeId)) active.delete(modeId);
-        else active.add(modeId);
-
-        const res = await fetch('/api/deck/modes', {
+        const res = await apiFetch('/api/deck/mode', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Array.from(active))
+          body: JSON.stringify({ modeId })
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const payload = await res.json();
-        currentState = payload.state;
+        currentState = await res.json();
         render();
-        appendLog(`Modalità attive: ${currentState.activeModeIds.join(', ') || 'nessuna'}`);
+        appendLog(`Mode attiva: ${currentState.activeModeId}`);
       } catch (err) {
         appendLog(`ERRORE: ${err.message}`);
       }
@@ -143,12 +269,11 @@
 
     async function executeCommand(command) {
       try {
-        const res = await fetch('/api/commands', {
+        const res = await apiFetch('/api/commands', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(command)
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const result = await res.json();
         appendLog(`${result.success ? 'OK' : 'ERR'} [${result.action}]: ${result.message}${result.data ? ' ' + JSON.stringify(result.data) : ''}`);
       } catch (err) {
@@ -157,29 +282,65 @@
     }
 
     function render() {
+      const activeModeLabel = document.getElementById('activeModeLabel');
       const modesEl = document.getElementById('modes');
-      modesEl.innerHTML = '';
+      const gridEl = document.getElementById('grid');
+
+      modesEl.replaceChildren();
+      gridEl.replaceChildren();
+
+      if (!currentState) {
+        activeModeLabel.textContent = '—';
+        return;
+      }
+
+      const activeSummary = currentState.availableModes.find(m => m.id === currentState.activeModeId);
+      activeModeLabel.textContent = activeSummary ? activeSummary.name : currentState.activeModeId;
+
       for (const m of currentState.availableModes) {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.className = `mode-btn ${m.isActive ? 'active' : ''}`;
         btn.textContent = `${m.name} ${m.isActive ? '●' : '○'}`;
         btn.title = m.description || '';
-        btn.onclick = () => toggleMode(m.id);
+        btn.onclick = () => selectMode(m.id);
         modesEl.appendChild(btn);
       }
 
-      const gridEl = document.getElementById('grid');
-      gridEl.innerHTML = '';
       for (const b of currentState.buttons) {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.className = 'deck-btn';
         if (b.accentColorHex) btn.style.setProperty('--btn-accent', b.accentColorHex);
-        btn.innerHTML = `<span class="cat">${b.category || 'General'}</span><span class="lbl">${b.label}</span>`;
+
+        const cat = document.createElement('span');
+        cat.className = 'cat';
+        cat.textContent = b.category || 'General';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'lbl';
+        lbl.textContent = b.label;
+
+        btn.append(cat, lbl);
         btn.onclick = () => executeCommand(b.command);
         gridEl.appendChild(btn);
       }
     }
 
+    document.getElementById('tokenForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = document.getElementById('tokenInput').value.trim();
+      setToken(value);
+      await loadState();
+    });
+
+    document.getElementById('clearTokenBtn').addEventListener('click', async () => {
+      document.getElementById('tokenInput').value = '';
+      setToken('');
+      await loadState();
+    });
+
+    document.getElementById('tokenInput').value = getToken();
     loadState();
   </script>
 </body>
