@@ -22,5 +22,7 @@ public enum ActionType
     /// <summary>Activates a single exclusive Mode; requires the <c>modeId</c> parameter.</summary>
     SetMode,
     /// <summary>Reclaims unused working-set memory and gracefully closes permitted desktop clutter.</summary>
-    Clean
+    Clean,
+    /// <summary>Switches the Windows default playback audio device; accepts a <c>target</c> device name or preset (<c>default</c> / <c>gaming</c>).</summary>
+    SwitchAudio
 }

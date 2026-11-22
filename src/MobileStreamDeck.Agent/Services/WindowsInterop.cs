@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using MobileStreamDeck.Contracts;
 
 namespace MobileStreamDeck.Agent.Services;
 
@@ -46,6 +47,16 @@ public interface IWindowProcessService
     IReadOnlyList<ProcessSnapshot> GetRunningProcesses();
     bool TrimWorkingSet(int processId);
     bool CloseMainWindow(int processId);
+}
+
+/// <summary>
+/// Abstraction over Windows audio playback device enumeration and default output switching.
+/// </summary>
+public interface IAudioDeviceService
+{
+    IReadOnlyList<AudioDeviceInfo> GetPlaybackDevices();
+    AudioDeviceInfo? GetDefaultPlaybackDevice();
+    bool TrySetDefaultPlaybackDevice(string deviceId, out string? errorMessage);
 }
 
 public sealed record SystemStatsSnapshot(

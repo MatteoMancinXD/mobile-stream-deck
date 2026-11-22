@@ -10,7 +10,8 @@ namespace MobileStreamDeck.Agent.Services;
 /// </summary>
 public sealed class DeckProfileService(
     DeckConfigurationService configuration,
-    IHubContext<DeckHub, IDeckHubClient> hub)
+    IHubContext<DeckHub, IDeckHubClient> hub,
+    IAudioDeviceService? audioDevices = null)
 {
     private static readonly DeckModeSummary IdleSummary =
         new(DeckModeIds.Idle, "Idle", "power_settings_new", "Nessuna Mode attiva", IsActive: false);
@@ -52,6 +53,12 @@ public sealed class DeckProfileService(
         return state;
     }
 
+    public Task NotifyStateChangedAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return hub.Clients.All.DeckStateChanged(GetCurrentState());
+    }
+
     private string? ResolveModeId(string modeId)
     {
         if (string.Equals(modeId, DeckModeIds.Idle, StringComparison.OrdinalIgnoreCase))
@@ -80,7 +87,20 @@ public sealed class DeckProfileService(
             _activeModeId,
             modes,
             buttons.OrderBy(b => b.Order).ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase).ToList(),
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            SafeGetActiveAudioDevice());
+    }
+
+    private AudioDeviceInfo? SafeGetActiveAudioDevice()
+    {
+        try
+        {
+            return audioDevices?.GetDefaultPlaybackDevice();
+        }
+        catch
+        {
+            return null;
+        }
     }
 }
 

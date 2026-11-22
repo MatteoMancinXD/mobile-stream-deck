@@ -377,6 +377,48 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal([102], windowProcesses.TrimmedProcessIds);
     }
 
+    [Fact]
+    public async Task SwitchAudio_UpdatesDeckStateActiveAudioDevice_AndMissingDeviceFailsGracefully()
+    {
+        SeedConfiguration(Token);
+        var audioDevices = new FakeAudioDeviceService(
+        [
+            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+        ]);
+        using var agent = StartAgent(audioDevices: audioDevices);
+        var client = AuthorizedClient(agent);
+
+        var initialState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.NotNull(initialState?.ActiveAudioDevice);
+        Assert.Equal("Autoparlanti (Echo dot)", initialState!.ActiveAudioDevice!.Name);
+
+        var switchResponse = await client.PostAsJsonAsync(
+            "/api/commands",
+            new CommandRequest(ActionType.SwitchAudio, new Dictionary<string, string> { ["target"] = "gaming" }));
+        Assert.Equal(HttpStatusCode.OK, switchResponse.StatusCode);
+
+        var switchResult = await switchResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.True(switchResult!.Success);
+        Assert.Equal(ActionType.SwitchAudio, switchResult.Action);
+
+        var updatedState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.Equal("Cuffie (HyperX Cloud 3)", updatedState!.ActiveAudioDevice?.Name);
+
+        var missingResponse = await client.PostAsJsonAsync(
+            "/api/commands",
+            new CommandRequest(ActionType.SwitchAudio, new Dictionary<string, string> { ["target"] = "Unplugged Speaker" }));
+        Assert.Equal(HttpStatusCode.OK, missingResponse.StatusCode);
+
+        var missingResult = await missingResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.False(missingResult!.Success);
+        Assert.Equal("AUDIO_DEVICE_NOT_FOUND", missingResult.ErrorCode);
+
+        var html = await agent.CreateClient().GetStringAsync("/");
+        Assert.Contains("activeAudioLabel", html);
+        Assert.Contains("SwitchAudio", html);
+    }
+
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)
     {
         var client = agent.CreateClient();
@@ -387,7 +429,9 @@ public sealed class PcAgentHttpTests : IDisposable
     private void SeedConfiguration(string pairingToken) =>
         File.WriteAllText(ConfigPath, $$"""{ "pairingToken": "{{pairingToken}}" }""");
 
-    private WebApplicationFactory<Program> StartAgent(IWindowProcessService? windowProcesses = null) =>
+    private WebApplicationFactory<Program> StartAgent(
+        IWindowProcessService? windowProcesses = null,
+        IAudioDeviceService? audioDevices = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("DeckConfiguration:Path", ConfigPath);
@@ -397,6 +441,7 @@ public sealed class PcAgentHttpTests : IDisposable
                 services.AddSingleton<IInputSender, NoOpInputSender>();
                 services.AddSingleton<ISystemActions, NoOpSystemActions>();
                 services.AddSingleton<IWindowProcessService>(windowProcesses ?? new FakeWindowProcessService([]));
+                services.AddSingleton<IAudioDeviceService>(audioDevices ?? new FakeAudioDeviceService([]));
             });
         });
 
@@ -435,5 +480,29 @@ public sealed class PcAgentHttpTests : IDisposable
     {
         public bool LockWorkStation() => true;
         public SystemStatsSnapshot GetStats() => new("TEST-PC", 1, 1, TimeSpan.Zero);
+    }
+
+    private sealed class FakeAudioDeviceService(IReadOnlyList<AudioDeviceInfo> devices) : IAudioDeviceService
+    {
+        private string? _defaultId = devices.FirstOrDefault(d => d.IsDefault)?.Id ?? devices.FirstOrDefault()?.Id;
+
+        public IReadOnlyList<AudioDeviceInfo> GetPlaybackDevices() =>
+            devices.Select(d => d with { IsDefault = string.Equals(d.Id, _defaultId, StringComparison.Ordinal) }).ToList();
+
+        public AudioDeviceInfo? GetDefaultPlaybackDevice() =>
+            GetPlaybackDevices().FirstOrDefault(d => d.IsDefault);
+
+        public bool TrySetDefaultPlaybackDevice(string deviceId, out string? errorMessage)
+        {
+            if (!devices.Any(d => string.Equals(d.Id, deviceId, StringComparison.Ordinal)))
+            {
+                errorMessage = $"Device '{deviceId}' not found.";
+                return false;
+            }
+
+            _defaultId = deviceId;
+            errorMessage = null;
+            return true;
+        }
     }
 }

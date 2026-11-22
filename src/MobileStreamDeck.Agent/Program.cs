@@ -19,6 +19,7 @@ builder.Services.AddSingleton<IInputSender, WindowsInputSender>();
 builder.Services.AddSingleton<ISystemActions, WindowsSystemActions>();
 builder.Services.AddSingleton<IProcessLauncher, DefaultProcessLauncher>();
 builder.Services.AddSingleton<IWindowProcessService, WindowsWindowProcessService>();
+builder.Services.AddSingleton<IAudioDeviceService, WindowsAudioDeviceService>();
 
 builder.Services.AddSingleton<ICommandHandler, MediaVolumeCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, KeyComboCommandHandler>();
@@ -26,9 +27,11 @@ builder.Services.AddSingleton<ICommandHandler, LaunchAppCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SystemCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SetModeCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, CleanCommandHandler>();
+builder.Services.AddSingleton<ICommandHandler, SwitchAudioCommandHandler>();
 
 builder.Services.AddSingleton<CommandDispatcher>();
 builder.Services.AddSingleton<CleanService>();
+builder.Services.AddSingleton<AudioOutputService>();
 builder.Services.AddSingleton<DeckProfileService>();
 builder.Services.AddSingleton(_ => new DeckConfigurationService(
     builder.Configuration["DeckConfiguration:Path"] ??

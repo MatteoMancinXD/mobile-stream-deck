@@ -190,6 +190,10 @@
   <div class="active-mode-bar">
     <span>Mode attiva:</span>
     <strong id="activeModeLabel">—</strong>
+    <span>| Audio attivo:</span>
+    <strong id="activeAudioLabel">—</strong>
+    <button class="btn-ghost" type="button" id="audioDefaultBtn" disabled>Echo dot</button>
+    <button class="btn-ghost" type="button" id="audioGamingBtn" disabled>HyperX Cloud 3</button>
     <button class="btn-clean" type="button" id="cleanBtn" disabled>Clean</button>
   </div>
 
@@ -305,8 +309,16 @@
       return sendCommandRequest('/api/deck/clean', { method: 'POST' });
     }
 
+    async function switchAudio(target) {
+      await executeCommand({ action: 'SwitchAudio', parameters: { target } });
+      await loadState();
+    }
+
     function render() {
       const activeModeLabel = document.getElementById('activeModeLabel');
+      const activeAudioLabel = document.getElementById('activeAudioLabel');
+      const audioDefaultBtn = document.getElementById('audioDefaultBtn');
+      const audioGamingBtn = document.getElementById('audioGamingBtn');
       const cleanBtn = document.getElementById('cleanBtn');
       const modesEl = document.getElementById('modes');
       const gridEl = document.getElementById('grid');
@@ -314,14 +326,18 @@
       modesEl.replaceChildren();
       gridEl.replaceChildren();
       cleanBtn.disabled = !currentState;
+      audioDefaultBtn.disabled = !currentState;
+      audioGamingBtn.disabled = !currentState;
 
       if (!currentState) {
         activeModeLabel.textContent = '—';
+        activeAudioLabel.textContent = '—';
         return;
       }
 
       const activeSummary = currentState.availableModes.find(m => m.id === currentState.activeModeId);
       activeModeLabel.textContent = activeSummary ? activeSummary.name : currentState.activeModeId;
+      activeAudioLabel.textContent = currentState.activeAudioDevice ? currentState.activeAudioDevice.name : 'Nessuno';
 
       for (const m of currentState.availableModes) {
         const btn = document.createElement('button');
@@ -367,6 +383,8 @@
     });
 
     document.getElementById('cleanBtn').addEventListener('click', runClean);
+    document.getElementById('audioDefaultBtn').addEventListener('click', () => switchAudio('default'));
+    document.getElementById('audioGamingBtn').addEventListener('click', () => switchAudio('gaming'));
 
     document.getElementById('tokenInput').value = getToken();
     loadState();

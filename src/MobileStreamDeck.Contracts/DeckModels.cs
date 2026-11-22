@@ -23,6 +23,14 @@ public sealed record DeckModeSummary(
     bool IsActive);
 
 /// <summary>
+/// Summary of an active Windows audio playback device.
+/// </summary>
+public sealed record AudioDeviceInfo(
+    string Id,
+    string Name,
+    bool IsDefault);
+
+/// <summary>
 /// Snapshot of the current deck state sent to connected clients.
 /// Exactly one Mode is active at a time; <see cref="DeckModeIds.Idle"/> when none is (ADR-0003).
 /// </summary>
@@ -30,7 +38,8 @@ public sealed record DeckState(
     string ActiveModeId,
     IReadOnlyList<DeckModeSummary> AvailableModes,
     IReadOnlyList<DeckButton> Buttons,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    AudioDeviceInfo? ActiveAudioDevice = null);
 
 /// <summary>
 /// Request to make <paramref name="ModeId"/> the single active Mode (use <see cref="DeckModeIds.Idle"/> to leave all Modes).
