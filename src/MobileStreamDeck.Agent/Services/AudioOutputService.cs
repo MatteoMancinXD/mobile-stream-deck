@@ -18,10 +18,6 @@ public sealed class AudioOutputService(
     IAudioDeviceService audioDevices,
     DeckConfigurationService configuration)
 {
-    public AudioDeviceInfo? GetActivePlaybackDevice() => audioDevices.GetDefaultPlaybackDevice();
-
-    public IReadOnlyList<AudioDeviceInfo> GetPlaybackDevices() => audioDevices.GetPlaybackDevices();
-
     public AudioSwitchResult SwitchTo(string? target)
     {
         if (string.IsNullOrWhiteSpace(target))
@@ -30,6 +26,11 @@ public sealed class AudioOutputService(
         }
 
         var resolvedTarget = ResolveTargetName(target.Trim());
+        if (string.IsNullOrWhiteSpace(resolvedTarget))
+        {
+            return new AudioSwitchResult(false, audioDevices.GetDefaultPlaybackDevice(), $"Configured audio device for '{target.Trim()}' is empty.", "AUDIO_DEVICE_NOT_FOUND");
+        }
+
         var devices = audioDevices.GetPlaybackDevices();
         var match =
             devices.FirstOrDefault(d => string.Equals(d.Name, resolvedTarget, StringComparison.OrdinalIgnoreCase)) ??

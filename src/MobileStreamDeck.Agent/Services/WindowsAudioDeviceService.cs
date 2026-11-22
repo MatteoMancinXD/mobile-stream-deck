@@ -53,11 +53,9 @@ public sealed class WindowsAudioDeviceService : IAudioDeviceService
 
                 try
                 {
-                    if (device.GetId(out var id) == 0 && !string.IsNullOrWhiteSpace(id))
+                    if (ReadDeviceInfo(device, defaultId) is { } info)
                     {
-                        var name = ReadFriendlyName(device) ?? id;
-                        var isDefault = string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase);
-                        result.Add(new AudioDeviceInfo(id, name, isDefault));
+                        result.Add(info);
                     }
                 }
                 finally
@@ -96,13 +94,7 @@ public sealed class WindowsAudioDeviceService : IAudioDeviceService
                 return null;
             }
 
-            if (device.GetId(out var id) != 0 || string.IsNullOrWhiteSpace(id))
-            {
-                return null;
-            }
-
-            var name = ReadFriendlyName(device) ?? id;
-            return new AudioDeviceInfo(id, name, IsDefault: true);
+            return ReadDeviceInfo(device, defaultId: null, forceDefault: true);
         }
         catch
         {
@@ -164,6 +156,18 @@ public sealed class WindowsAudioDeviceService : IAudioDeviceService
     [SupportedOSPlatform("windows")]
     private static IPolicyConfig CreatePolicyConfig() =>
         (IPolicyConfig)new PolicyConfigClientComObject();
+
+    private static AudioDeviceInfo? ReadDeviceInfo(IMMDevice device, string? defaultId, bool forceDefault = false)
+    {
+        if (device.GetId(out var id) != 0 || string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var name = ReadFriendlyName(device) ?? id;
+        var isDefault = forceDefault || string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase);
+        return new AudioDeviceInfo(id, name, isDefault);
+    }
 
     private static string? GetDefaultDeviceIdSafe(IMMDeviceEnumerator enumerator)
     {

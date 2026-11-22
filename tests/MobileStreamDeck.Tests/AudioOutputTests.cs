@@ -107,6 +107,29 @@ public sealed class AudioOutputTests : IDisposable
         Assert.Equal("MISSING_PARAMETER", result.ErrorCode);
     }
 
+    [Fact]
+    public async Task SwitchAudio_EmptyConfiguredDeviceName_FailsWithNotFoundInsteadOfMatchingFirstDevice()
+    {
+        File.WriteAllText(ConfigPath, """
+            {
+              "gamingAudioDevice": ""
+            }
+            """);
+
+        var audioDevices = new FakeAudioDeviceService(
+        [
+            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true)
+        ]);
+        var dispatcher = CreateDispatcher(audioDevices);
+
+        var result = await dispatcher.DispatchAsync(new CommandRequest(
+            ActionType.SwitchAudio,
+            new Dictionary<string, string> { ["target"] = "gaming" }));
+
+        Assert.False(result.Success);
+        Assert.Equal("AUDIO_DEVICE_NOT_FOUND", result.ErrorCode);
+    }
+
     private CommandDispatcher CreateDispatcher(FakeAudioDeviceService audioDevices)
     {
         var configService = new DeckConfigurationService(ConfigPath);

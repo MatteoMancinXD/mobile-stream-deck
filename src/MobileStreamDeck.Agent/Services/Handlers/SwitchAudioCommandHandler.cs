@@ -14,13 +14,7 @@ public sealed class SwitchAudioCommandHandler(
     public async Task<CommandResult> HandleAsync(CommandRequest request, string commandId, CancellationToken cancellationToken)
     {
         string? target = null;
-        if (request.Parameters is not null)
-        {
-            if (!request.Parameters.TryGetValue("target", out target))
-            {
-                request.Parameters.TryGetValue("device", out target);
-            }
-        }
+        request.Parameters?.TryGetValue("target", out target);
 
         var outcome = audioOutput.SwitchTo(target);
         if (!outcome.Success)
