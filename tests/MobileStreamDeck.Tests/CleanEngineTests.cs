@@ -147,5 +147,7 @@ public sealed class CleanEngineTests : IDisposable
             ClosedProcessIds.Add(processId);
             return true;
         }
+
+        public int CloseExplorerWindows() => 0;
     }
 }

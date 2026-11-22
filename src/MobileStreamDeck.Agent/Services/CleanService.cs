@@ -26,7 +26,9 @@ public sealed class CleanService(
         "ctfmon", "audiodg", "spoolsv", "WmiPrvSE", "dllhost", "ApplicationFrameHost"
     };
 
-    public CleanSummary Execute(CancellationToken cancellationToken = default)
+    public CleanSummary Execute(
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? preservedProcesses = null)
     {
         var whitelist = (configuration.Current.SafetyWhitelist ?? [])
             .Where(name => !string.IsNullOrWhiteSpace(name))
@@ -52,7 +54,8 @@ public sealed class CleanService(
                 continue;
             }
 
-            if (whitelist.Contains(normalizedName))
+            if (whitelist.Contains(normalizedName) ||
+                (preservedProcesses is not null && preservedProcesses.Contains(normalizedName)))
             {
                 TryTrimAndRecord(process, normalizedName, trimmed, seenTrimmed);
                 if (process.HasMainWindow)

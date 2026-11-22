@@ -419,6 +419,56 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Contains("SwitchAudio", html);
     }
 
+    [Fact]
+    public async Task ModeTransition_ViaHttp_ExecutesSmartDiffAudioRestoreAndDeferredLauncherPreset()
+    {
+        SeedConfiguration(Token);
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(201, "Discord", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(202, "Spotify", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(203, "upc", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(204, "chrome", HasMainWindow: true, SessionId: 1)
+        ]);
+        var audioDevices = new FakeAudioDeviceService(
+        [
+            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+        ]);
+        var launcher = new RecordingProcessLauncher();
+        using var agent = StartAgent(windowProcesses, audioDevices, launcher);
+        var client = AuthorizedClient(agent);
+
+        var gamingResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("gaming"));
+        Assert.Equal(HttpStatusCode.OK, gamingResponse.StatusCode);
+        var gamingState = await gamingResponse.Content.ReadFromJsonAsync<DeckState>();
+        Assert.Equal("Cuffie (HyperX Cloud 3)", gamingState!.ActiveAudioDevice?.Name);
+        Assert.Equal(["discord:", "spotify:", "uplay://"], launcher.LaunchedTargets);
+
+        var config = await client.GetFromJsonAsync<DeckConfiguration>("/api/deck/configuration");
+        var updateResponse = await client.PutAsJsonAsync("/api/deck/configuration", config! with { SelectedGamingLauncherId = "steam" });
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        Assert.Equal(["discord:", "spotify:", "uplay://"], launcher.LaunchedTargets);
+
+        launcher.LaunchedTargets.Clear();
+        var studioResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("studio"));
+        Assert.Equal(HttpStatusCode.OK, studioResponse.StatusCode);
+        var studioState = await studioResponse.Content.ReadFromJsonAsync<DeckState>();
+        Assert.Equal("Autoparlanti (Echo dot)", studioState!.ActiveAudioDevice?.Name);
+        Assert.Contains(201, windowProcesses.ClosedProcessIds);
+        Assert.Contains(203, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(202, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(204, windowProcesses.ClosedProcessIds);
+        Assert.Equal(
+            ["https://notebooklm.google.com", "https://webeep.polimi.it", "spotify:search:Lofi%20Study%202026"],
+            launcher.LaunchedTargets);
+
+        launcher.LaunchedTargets.Clear();
+        var nextGamingResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("gaming"));
+        Assert.Equal(HttpStatusCode.OK, nextGamingResponse.StatusCode);
+        Assert.Equal(["discord:", "spotify:", "steam://open/main"], launcher.LaunchedTargets);
+    }
+
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)
     {
         var client = agent.CreateClient();
@@ -431,13 +481,14 @@ public sealed class PcAgentHttpTests : IDisposable
 
     private WebApplicationFactory<Program> StartAgent(
         IWindowProcessService? windowProcesses = null,
-        IAudioDeviceService? audioDevices = null) =>
+        IAudioDeviceService? audioDevices = null,
+        IProcessLauncher? processLauncher = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("DeckConfiguration:Path", ConfigPath);
             builder.ConfigureTestServices(services =>
             {
-                services.AddSingleton<IProcessLauncher, NoOpProcessLauncher>();
+                services.AddSingleton<IProcessLauncher>(processLauncher ?? new NoOpProcessLauncher());
                 services.AddSingleton<IInputSender, NoOpInputSender>();
                 services.AddSingleton<ISystemActions, NoOpSystemActions>();
                 services.AddSingleton<IWindowProcessService>(windowProcesses ?? new FakeWindowProcessService([]));
@@ -463,11 +514,24 @@ public sealed class PcAgentHttpTests : IDisposable
             ClosedProcessIds.Add(processId);
             return true;
         }
+
+        public int CloseExplorerWindows() => 0;
     }
 
     private sealed class NoOpProcessLauncher : IProcessLauncher
     {
         public bool Start(string fileName, string? arguments = null, bool useShellExecute = true) => true;
+    }
+
+    private sealed class RecordingProcessLauncher : IProcessLauncher
+    {
+        public List<string> LaunchedTargets { get; } = [];
+
+        public bool Start(string fileName, string? arguments = null, bool useShellExecute = true)
+        {
+            LaunchedTargets.Add(fileName);
+            return true;
+        }
     }
 
     private sealed class NoOpInputSender : IInputSender

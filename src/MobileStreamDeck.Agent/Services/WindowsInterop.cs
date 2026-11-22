@@ -47,6 +47,7 @@ public interface IWindowProcessService
     IReadOnlyList<ProcessSnapshot> GetRunningProcesses();
     bool TrimWorkingSet(int processId);
     bool CloseMainWindow(int processId);
+    int CloseExplorerWindows();
 }
 
 /// <summary>
@@ -127,12 +128,25 @@ public sealed class DefaultProcessLauncher : IProcessLauncher
 
 public sealed class WindowsWindowProcessService : IWindowProcessService
 {
+    private const uint WmClose = 0x0010;
+
+    private delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSizeEx(
         nint hProcess,
         nint dwMinimumWorkingSetSize,
         nint dwMaximumWorkingSetSize,
         uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(nint hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
 
     public IReadOnlyList<ProcessSnapshot> GetRunningProcesses()
     {
@@ -165,6 +179,31 @@ public sealed class WindowsWindowProcessService : IWindowProcessService
 
     public bool CloseMainWindow(int processId) =>
         TryWithProcess(processId, static process => process.CloseMainWindow());
+
+    public int CloseExplorerWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return 0;
+        }
+
+        var closed = 0;
+        var buffer = new System.Text.StringBuilder(64);
+        EnumWindows((hWnd, _) =>
+        {
+            buffer.Clear();
+            if (GetClassName(hWnd, buffer, buffer.Capacity) > 0 &&
+                string.Equals(buffer.ToString(), "CabinetWClass", StringComparison.Ordinal) &&
+                PostMessage(hWnd, WmClose, 0, 0))
+            {
+                closed++;
+            }
+
+            return true;
+        }, 0);
+
+        return closed;
+    }
 
     private static bool TryWithProcess(int processId, Func<Process, bool> action)
     {

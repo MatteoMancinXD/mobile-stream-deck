@@ -11,16 +11,34 @@ namespace MobileStreamDeck.Agent.Services;
 public sealed class DeckProfileService(
     DeckConfigurationService configuration,
     IHubContext<DeckHub, IDeckHubClient> hub,
-    IAudioDeviceService? audioDevices = null)
+    IAudioDeviceService? audioDevices = null,
+    CleanService? cleanService = null,
+    AudioOutputService? audioOutput = null,
+    IProcessLauncher? processLauncher = null,
+    IWindowProcessService? windowProcesses = null)
 {
     private static readonly DeckModeSummary IdleSummary =
         new(DeckModeIds.Idle, "Idle", "power_settings_new", "Nessuna Mode attiva", IsActive: false);
+
+    private static readonly Dictionary<string, string> AppLaunchTargets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["discord"] = "discord:",
+        ["spotify"] = "spotify:"
+    };
+
+    private static readonly Dictionary<string, IReadOnlyList<string>> LauncherProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ubisoft"] = ["upc", "UbisoftConnect"],
+        ["steam"] = ["steam"],
+        ["epic"] = ["EpicGamesLauncher"]
+    };
 
     private static readonly IReadOnlyList<DeckButton> BaseButtons = DefaultDeckCatalog.CreateBaseButtons();
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<DeckButton>> ModeButtons = DefaultDeckCatalog.CreateModeButtons();
 
     private readonly object _sync = new();
     private string _activeModeId = DeckModeIds.Idle;
+    private string? _activeGamingLauncherId;
 
     public DeckState GetCurrentState()
     {
@@ -42,15 +60,174 @@ public sealed class DeckProfileService(
             return null;
         }
 
+        var currentConfig = configuration.Current;
+        string previousModeId;
+        string? previousLauncherId;
+        lock (_sync)
+        {
+            previousModeId = _activeModeId;
+            previousLauncherId = _activeGamingLauncherId;
+        }
+
+        var outgoingMode = FindMode(currentConfig, previousModeId);
+        var incomingMode = FindMode(currentConfig, canonicalId);
+        var incomingLauncherId = incomingMode is { UsesGamingLauncher: true }
+            ? currentConfig.SelectedGamingLauncherId
+            : null;
+        var incomingApps = GetRequiredProcessNames(incomingMode, currentConfig, incomingLauncherId);
+
+        if (outgoingMode is not null &&
+            !string.Equals(previousModeId, canonicalId, StringComparison.OrdinalIgnoreCase))
+        {
+            var outgoingApps = GetRequiredProcessNames(outgoingMode, currentConfig, previousLauncherId);
+            var whitelist = BuildWhitelistSet(currentConfig);
+            var toClose = outgoingApps
+                .Where(app => !incomingApps.Contains(app) && !whitelist.Contains(app))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            if (windowProcesses is not null && toClose.Count > 0)
+            {
+                foreach (var process in windowProcesses.GetRunningProcesses())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (process.HasMainWindow && toClose.Contains(NormalizeProcessName(process.ProcessName)))
+                    {
+                        windowProcesses.CloseMainWindow(process.ProcessId);
+                    }
+                }
+            }
+        }
+
+        windowProcesses?.CloseExplorerWindows();
+
+        var leavingGaming =
+            string.Equals(previousModeId, DeckModeIds.Gaming, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(canonicalId, DeckModeIds.Gaming, StringComparison.OrdinalIgnoreCase);
+
+        if (leavingGaming)
+        {
+            audioOutput?.SwitchTo("default");
+        }
+
+        cleanService?.Execute(cancellationToken, incomingApps);
+
+        string? launchedLauncherId = null;
+        if (incomingMode is not null && processLauncher is not null)
+        {
+            foreach (var app in incomingMode.Apps)
+            {
+                var target = AppLaunchTargets.TryGetValue(app, out var mapped) ? mapped : app;
+                processLauncher.Start(target, useShellExecute: true);
+            }
+
+            foreach (var url in incomingMode.Urls)
+            {
+                processLauncher.Start(url, useShellExecute: true);
+            }
+
+            if (!string.IsNullOrWhiteSpace(incomingMode.SpotifyPlaylistUri))
+            {
+                processLauncher.Start(incomingMode.SpotifyPlaylistUri, useShellExecute: true);
+            }
+
+            if (incomingMode.UsesGamingLauncher)
+            {
+                var preset = currentConfig.LauncherPresets
+                    .FirstOrDefault(p => string.Equals(p.Id, currentConfig.SelectedGamingLauncherId, StringComparison.OrdinalIgnoreCase));
+                if (preset is not null)
+                {
+                    processLauncher.Start(preset.Target, useShellExecute: true);
+                    launchedLauncherId = preset.Id;
+                }
+            }
+        }
+        else if (incomingMode is { UsesGamingLauncher: true })
+        {
+            launchedLauncherId = currentConfig.SelectedGamingLauncherId;
+        }
+
+        if (string.Equals(canonicalId, DeckModeIds.Gaming, StringComparison.OrdinalIgnoreCase))
+        {
+            audioOutput?.SwitchTo("gaming");
+        }
+
         DeckState state;
         lock (_sync)
         {
             _activeModeId = canonicalId;
+            _activeGamingLauncherId = launchedLauncherId;
             state = BuildStateLocked();
         }
 
         await hub.Clients.All.DeckStateChanged(state);
         return state;
+    }
+
+    private static ModeDefinition? FindMode(DeckConfiguration config, string modeId) =>
+        config.Modes.FirstOrDefault(m => string.Equals(m.Id, modeId, StringComparison.OrdinalIgnoreCase));
+
+    private static HashSet<string> GetRequiredProcessNames(
+        ModeDefinition? mode,
+        DeckConfiguration config,
+        string? launcherId)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (mode is null)
+        {
+            return names;
+        }
+
+        foreach (var app in mode.Apps)
+        {
+            var normalized = NormalizeProcessName(app);
+            if (!string.IsNullOrEmpty(normalized))
+            {
+                names.Add(normalized);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(mode.SpotifyPlaylistUri))
+        {
+            names.Add("spotify");
+        }
+
+        if (mode.UsesGamingLauncher && !string.IsNullOrWhiteSpace(launcherId))
+        {
+            if (LauncherProcessNames.TryGetValue(launcherId, out var knownNames))
+            {
+                foreach (var name in knownNames)
+                {
+                    names.Add(name);
+                }
+            }
+            else
+            {
+                names.Add(NormalizeProcessName(launcherId));
+                var preset = config.LauncherPresets
+                    .FirstOrDefault(p => string.Equals(p.Id, launcherId, StringComparison.OrdinalIgnoreCase));
+                if (preset is not null)
+                {
+                    names.Add(NormalizeProcessName(preset.Name));
+                }
+            }
+        }
+
+        return names;
+    }
+
+    private static HashSet<string> BuildWhitelistSet(DeckConfiguration config) =>
+        (config.SafetyWhitelist ?? [])
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(NormalizeProcessName)
+            .Where(name => !string.IsNullOrEmpty(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static string NormalizeProcessName(string name)
+    {
+        var fileName = Path.GetFileName(name.Trim());
+        return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? fileName[..^4]
+            : fileName;
     }
 
     public Task NotifyStateChangedAsync(CancellationToken cancellationToken = default)
