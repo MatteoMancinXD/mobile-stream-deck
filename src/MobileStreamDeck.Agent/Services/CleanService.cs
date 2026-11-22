@@ -1,3 +1,5 @@
+using MobileStreamDeck.Contracts;
+
 namespace MobileStreamDeck.Agent.Services;
 
 /// <summary>
@@ -30,11 +32,7 @@ public sealed class CleanService(
         CancellationToken cancellationToken = default,
         IReadOnlySet<string>? preservedProcesses = null)
     {
-        var whitelist = (configuration.Current.SafetyWhitelist ?? [])
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(NormalizeProcessName)
-            .Where(name => !string.IsNullOrEmpty(name))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var whitelist = BuildSafetyWhitelist(configuration.Current);
 
         var currentProcessId = Environment.ProcessId;
         var trimmed = new List<string>();
@@ -112,7 +110,14 @@ public sealed class CleanService(
         process.SessionId == 0 ||
         CriticalSystemProcesses.Contains(normalizedName);
 
-    private static string NormalizeProcessName(string name)
+    internal static HashSet<string> BuildSafetyWhitelist(DeckConfiguration configuration) =>
+        (configuration.SafetyWhitelist ?? [])
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(NormalizeProcessName)
+            .Where(name => !string.IsNullOrEmpty(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    internal static string NormalizeProcessName(string name)
     {
         var fileName = Path.GetFileName(name.Trim());
         return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)

@@ -80,7 +80,7 @@ public sealed class DeckProfileService(
             !string.Equals(previousModeId, canonicalId, StringComparison.OrdinalIgnoreCase))
         {
             var outgoingApps = GetRequiredProcessNames(outgoingMode, currentConfig, previousLauncherId);
-            var whitelist = BuildWhitelistSet(currentConfig);
+            var whitelist = CleanService.BuildSafetyWhitelist(currentConfig);
             var toClose = outgoingApps
                 .Where(app => !incomingApps.Contains(app) && !whitelist.Contains(app))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -90,7 +90,7 @@ public sealed class DeckProfileService(
                 foreach (var process in windowProcesses.GetRunningProcesses())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (process.HasMainWindow && toClose.Contains(NormalizeProcessName(process.ProcessName)))
+                    if (process.HasMainWindow && toClose.Contains(CleanService.NormalizeProcessName(process.ProcessName)))
                     {
                         windowProcesses.CloseMainWindow(process.ProcessId);
                     }
@@ -179,7 +179,7 @@ public sealed class DeckProfileService(
 
         foreach (var app in mode.Apps)
         {
-            var normalized = NormalizeProcessName(app);
+            var normalized = CleanService.NormalizeProcessName(app);
             if (!string.IsNullOrEmpty(normalized))
             {
                 names.Add(normalized);
@@ -202,32 +202,17 @@ public sealed class DeckProfileService(
             }
             else
             {
-                names.Add(NormalizeProcessName(launcherId));
+                names.Add(CleanService.NormalizeProcessName(launcherId));
                 var preset = config.LauncherPresets
                     .FirstOrDefault(p => string.Equals(p.Id, launcherId, StringComparison.OrdinalIgnoreCase));
                 if (preset is not null)
                 {
-                    names.Add(NormalizeProcessName(preset.Name));
+                    names.Add(CleanService.NormalizeProcessName(preset.Name));
                 }
             }
         }
 
         return names;
-    }
-
-    private static HashSet<string> BuildWhitelistSet(DeckConfiguration config) =>
-        (config.SafetyWhitelist ?? [])
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Select(NormalizeProcessName)
-            .Where(name => !string.IsNullOrEmpty(name))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-    private static string NormalizeProcessName(string name)
-    {
-        var fileName = Path.GetFileName(name.Trim());
-        return fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? fileName[..^4]
-            : fileName;
     }
 
     public Task NotifyStateChangedAsync(CancellationToken cancellationToken = default)
