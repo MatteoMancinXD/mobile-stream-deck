@@ -24,5 +24,7 @@ public enum ActionType
     /// <summary>Reclaims unused working-set memory and gracefully closes permitted desktop clutter.</summary>
     Clean,
     /// <summary>Switches the Windows default playback audio device; accepts a <c>target</c> device name or preset (<c>default</c> / <c>gaming</c>).</summary>
-    SwitchAudio
+    SwitchAudio,
+    /// <summary>Gracefully closes all user desktop applications (including Safety Whitelist), restores default audio, runs Clean, and returns to Idle.</summary>
+    FullReset
 }

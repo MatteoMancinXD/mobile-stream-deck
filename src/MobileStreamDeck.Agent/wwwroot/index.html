@@ -94,6 +94,27 @@
       opacity: 0.45;
       cursor: not-allowed;
     }
+    .btn-full-reset {
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      border: 1px solid rgba(244, 63, 94, 0.7);
+      background: rgba(244, 63, 94, 0.18);
+      color: #fda4af;
+      font-size: 0.88rem;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-full-reset.armed {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+    .btn-full-reset:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .status-pill {
       font-size: 0.85rem;
       font-weight: 600;
@@ -195,6 +216,7 @@
     <button class="btn-ghost" type="button" id="audioDefaultBtn" disabled>Echo dot</button>
     <button class="btn-ghost" type="button" id="audioGamingBtn" disabled>HyperX Cloud 3</button>
     <button class="btn-clean" type="button" id="cleanBtn" disabled>Clean</button>
+    <button class="btn-full-reset" type="button" id="fullResetBtn" disabled>CHIUDI TUTTO</button>
   </div>
 
   <div class="modes" id="modes"></div>
@@ -205,6 +227,8 @@
     const TOKEN_STORAGE_KEY = 'msd.pairingToken';
     let currentState = null;
     let hasLogged = false;
+    let fullResetArmed = false;
+    let fullResetTimer = null;
 
     function getToken() {
       return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
@@ -309,6 +333,32 @@
       return sendCommandRequest('/api/deck/clean', { method: 'POST' });
     }
 
+    function resetFullResetArm() {
+      fullResetArmed = false;
+      if (fullResetTimer) {
+        clearTimeout(fullResetTimer);
+        fullResetTimer = null;
+      }
+      const btn = document.getElementById('fullResetBtn');
+      btn.classList.remove('armed');
+      btn.textContent = 'CHIUDI TUTTO';
+    }
+
+    async function handleFullResetClick() {
+      if (!fullResetArmed) {
+        fullResetArmed = true;
+        const btn = document.getElementById('fullResetBtn');
+        btn.classList.add('armed');
+        btn.textContent = 'Conferma CHIUDI TUTTO';
+        fullResetTimer = setTimeout(resetFullResetArm, 5000);
+        return;
+      }
+
+      resetFullResetArm();
+      await sendCommandRequest('/api/deck/full-reset', { method: 'POST' });
+      await loadState();
+    }
+
     async function switchAudio(target) {
       await executeCommand({ action: 'SwitchAudio', parameters: { target } });
       await loadState();
@@ -320,12 +370,15 @@
       const audioDefaultBtn = document.getElementById('audioDefaultBtn');
       const audioGamingBtn = document.getElementById('audioGamingBtn');
       const cleanBtn = document.getElementById('cleanBtn');
+      const fullResetBtn = document.getElementById('fullResetBtn');
       const modesEl = document.getElementById('modes');
       const gridEl = document.getElementById('grid');
 
       modesEl.replaceChildren();
       gridEl.replaceChildren();
       cleanBtn.disabled = !currentState;
+      fullResetBtn.disabled = !currentState;
+      if (!currentState) resetFullResetArm();
       audioDefaultBtn.disabled = !currentState;
       audioGamingBtn.disabled = !currentState;
 
@@ -383,6 +436,7 @@
     });
 
     document.getElementById('cleanBtn').addEventListener('click', runClean);
+    document.getElementById('fullResetBtn').addEventListener('click', handleFullResetClick);
     document.getElementById('audioDefaultBtn').addEventListener('click', () => switchAudio('default'));
     document.getElementById('audioGamingBtn').addEventListener('click', () => switchAudio('gaming'));
 

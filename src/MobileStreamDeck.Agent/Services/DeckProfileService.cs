@@ -5,6 +5,16 @@ using MobileStreamDeck.Contracts;
 namespace MobileStreamDeck.Agent.Services;
 
 /// <summary>
+/// Summary of a Full Reset (CHIUDI TUTTO) execution.
+/// </summary>
+public sealed record FullResetResult(
+    IReadOnlyList<string> ClosedProcesses,
+    int ExplorerWindowsClosed,
+    bool AudioRestored,
+    CleanSummary CleanSummary,
+    DeckState State);
+
+/// <summary>
 /// Tracks the single active Mode (ADR-0003), computes the <see cref="DeckState"/> from the
 /// Deck Configuration's Mode definitions and broadcasts every change to connected clients.
 /// </summary>
@@ -161,6 +171,36 @@ public sealed class DeckProfileService(
 
         await hub.Clients.All.DeckStateChanged(state);
         return state;
+    }
+
+    /// <summary>
+    /// Executes Full Reset (CHIUDI TUTTO): gracefully closes all open user desktop applications
+    /// (including Safety Whitelist), closes File Explorer windows, restores default audio output,
+    /// runs Clean, and transitions the Deck to Idle.
+    /// </summary>
+    public async Task<FullResetResult> FullResetAsync(CancellationToken cancellationToken = default)
+    {
+        var closedProcesses = cleanService?.CloseAllUserWindows(cancellationToken) ?? [];
+        var explorerWindowsClosed = windowProcesses?.CloseExplorerWindows() ?? 0;
+        var audioResult = audioOutput?.SwitchTo("default");
+        var cleanSummary = cleanService?.Execute(cancellationToken)
+            ?? new CleanSummary([], [], []);
+
+        DeckState state;
+        lock (_sync)
+        {
+            _activeModeId = DeckModeIds.Idle;
+            _activeGamingLauncherId = null;
+            state = BuildStateLocked();
+        }
+
+        await hub.Clients.All.DeckStateChanged(state);
+        return new FullResetResult(
+            closedProcesses,
+            explorerWindowsClosed,
+            audioResult?.Success ?? false,
+            cleanSummary,
+            state);
     }
 
     private static ModeDefinition? FindMode(DeckConfiguration config, string modeId) =>

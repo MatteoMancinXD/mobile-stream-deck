@@ -24,12 +24,16 @@ public sealed class DeckHub(
     public async Task<CommandResult> ExecuteCommand(CommandRequest request)
     {
         var result = await dispatcher.DispatchAsync(request, Context.ConnectionAborted);
-        await Clients.Caller.CommandExecuted(result);
+        var target = result.Action == ActionType.FullReset ? Clients.All : Clients.Caller;
+        await target.CommandExecuted(result);
         return result;
     }
 
     public Task<CommandResult> Clean() =>
         ExecuteCommand(new CommandRequest(ActionType.Clean));
+
+    public Task<CommandResult> FullReset() =>
+        ExecuteCommand(new CommandRequest(ActionType.FullReset));
 
     public async Task<DeckState> SetMode(string modeId) =>
         await profileService.TrySetActiveModeAsync(modeId, Context.ConnectionAborted)

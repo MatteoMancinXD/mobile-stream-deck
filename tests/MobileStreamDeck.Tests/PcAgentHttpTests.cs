@@ -469,6 +469,64 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal(["discord:", "spotify:", "steam://open/main"], launcher.LaunchedTargets);
     }
 
+    [Fact]
+    public async Task FullReset_ViaHttp_RequiresToken_ClosesWhitelistedAndNormalApps_RestoresAudio_AndReturnsToIdle()
+    {
+        SeedConfiguration(Token);
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(101, "chrome", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(102, "WINWORD", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(103, "Discord", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(104, "bg-worker", HasMainWindow: false, SessionId: 1)
+        ]);
+        var audioDevices = new FakeAudioDeviceService(
+        [
+            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: false),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: true)
+        ]);
+        using var agent = StartAgent(windowProcesses, audioDevices);
+
+        var unauthResponse = await agent.CreateClient().PostAsync("/api/deck/full-reset", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthResponse.StatusCode);
+
+        var client = AuthorizedClient(agent);
+        await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("gaming"));
+        windowProcesses.ClosedProcessIds.Clear();
+        windowProcesses.TrimmedProcessIds.Clear();
+
+        var resetResponse = await client.PostAsync("/api/deck/full-reset", null);
+        Assert.Equal(HttpStatusCode.OK, resetResponse.StatusCode);
+
+        var result = await resetResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(ActionType.FullReset, result.Action);
+
+        Assert.Contains(101, windowProcesses.ClosedProcessIds);
+        Assert.Contains(102, windowProcesses.ClosedProcessIds);
+        Assert.Contains(103, windowProcesses.ClosedProcessIds);
+        Assert.Contains(104, windowProcesses.TrimmedProcessIds);
+
+        var state = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Idle, state!.ActiveModeId);
+        Assert.Equal("Autoparlanti (Echo dot)", state.ActiveAudioDevice?.Name);
+    }
+
+    [Fact]
+    public async Task WebTester_DisplaysDistinctChiudiTuttoButtonWithTwoStepConfirmation()
+    {
+        SeedConfiguration(Token);
+        using var agent = StartAgent();
+
+        var html = await agent.CreateClient().GetStringAsync("/");
+
+        Assert.Contains("CHIUDI TUTTO", html);
+        Assert.Contains("/api/deck/full-reset", html);
+        Assert.Contains("Conferma CHIUDI TUTTO", html);
+    }
+
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)
     {
         var client = agent.CreateClient();

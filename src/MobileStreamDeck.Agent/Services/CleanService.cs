@@ -80,6 +80,35 @@ public sealed class CleanService(
         return new CleanSummary(trimmed, closed, skippedProtected);
     }
 
+    /// <summary>
+    /// Sends graceful close signals (<c>CloseMainWindow</c>) to all open user desktop applications,
+    /// explicitly including Safety Whitelist apps, while never closing the PC Agent or critical system processes.
+    /// </summary>
+    public IReadOnlyList<string> CloseAllUserWindows(CancellationToken cancellationToken = default)
+    {
+        var currentProcessId = Environment.ProcessId;
+        var closed = new List<string>();
+        var seenClosed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var process in windowProcesses.GetRunningProcesses())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var normalizedName = NormalizeProcessName(process.ProcessName);
+            if (IsCriticalOrSelf(process, normalizedName, currentProcessId) || !process.HasMainWindow)
+            {
+                continue;
+            }
+
+            if (windowProcesses.CloseMainWindow(process.ProcessId))
+            {
+                RecordUnique(process.ProcessName, normalizedName, closed, seenClosed);
+            }
+        }
+
+        return closed;
+    }
+
     private void TryTrimAndRecord(
         ProcessSnapshot process,
         string normalizedName,
