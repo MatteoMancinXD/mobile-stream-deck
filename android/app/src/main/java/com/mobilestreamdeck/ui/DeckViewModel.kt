@@ -1,0 +1,278 @@
+package com.mobilestreamdeck.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mobilestreamdeck.settings.AgentSettings
+import com.mobilestreamdeck.settings.SettingsRepository
+import com.mobilestreamdeck.transport.ConnectionStatus
+import com.mobilestreamdeck.transport.DeckButton
+import com.mobilestreamdeck.transport.DeckConfiguration
+import com.mobilestreamdeck.transport.DeckModeSummary
+import com.mobilestreamdeck.transport.DeckState
+import com.mobilestreamdeck.transport.DeckTransport
+import com.mobilestreamdeck.transport.LauncherPreset
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class CommandFeedback(
+    val title: String,
+    val message: String,
+    val details: String? = null,
+    val isError: Boolean = false
+)
+
+data class DeckUiState(
+    val settings: AgentSettings = AgentSettings(),
+    val portInput: String = AgentSettings.DEFAULT_PORT.toString(),
+    val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
+    val deckState: DeckState? = null,
+    val transitioningModeId: String? = null,
+    val commandFeedback: CommandFeedback? = null,
+    val deckConfiguration: DeckConfiguration? = null,
+    val selectedLauncherId: String = "",
+    val isSavingConfiguration: Boolean = false
+) {
+    val activeMode: DeckModeSummary?
+        get() = deckState?.availableModes?.firstOrNull {
+            it.isActive || it.id.equals(deckState.activeModeId, ignoreCase = true)
+        }
+
+    val launcherPresets: List<LauncherPreset>
+        get() = deckConfiguration?.launcherPresets.orEmpty()
+}
+
+class DeckViewModel(
+    private val settingsRepository: SettingsRepository,
+    private val deckTransport: DeckTransport
+) : ViewModel() {
+
+    private val initialSettings = settingsRepository.load()
+
+    private val _uiState = MutableStateFlow(
+        DeckUiState(
+            settings = initialSettings,
+            portInput = initialSettings.port.toString()
+        )
+    )
+    val uiState: StateFlow<DeckUiState> = _uiState.asStateFlow()
+
+    init {
+        deckTransport.connectionStatus
+            .onEach { status ->
+                _uiState.update { it.copy(connectionStatus = status) }
+                if (status == ConnectionStatus.Connected) {
+                    loadConfiguration()
+                } else if (status == ConnectionStatus.Disconnected || status is ConnectionStatus.AuthError) {
+                    _uiState.update { it.copy(deckConfiguration = null, selectedLauncherId = "") }
+                }
+            }
+            .launchIn(viewModelScope)
+
+        deckTransport.deckState
+            .onEach { state -> _uiState.update { it.copy(deckState = state) } }
+            .launchIn(viewModelScope)
+    }
+
+    fun updateHost(host: String) {
+        _uiState.update { state ->
+            state.copy(settings = state.settings.copy(host = host))
+        }
+    }
+
+    fun updatePort(portText: String) {
+        val digitsOnly = portText.filter { it.isDigit() }
+        val parsedPort = digitsOnly.toIntOrNull()?.coerceIn(1, 65535)
+        _uiState.update { state ->
+            val effectivePort = parsedPort ?: AgentSettings.DEFAULT_PORT
+            state.copy(
+                portInput = digitsOnly,
+                settings = state.settings.copy(port = effectivePort)
+            )
+        }
+    }
+
+    fun updatePairingToken(token: String) {
+        _uiState.update { state ->
+            state.copy(settings = state.settings.copy(pairingToken = token))
+        }
+    }
+
+    fun applyEmulatorPreset() {
+        _uiState.update { state ->
+            val preset = state.settings.withEmulatorPreset()
+            state.copy(
+                settings = preset,
+                portInput = preset.port.toString()
+            )
+        }
+    }
+
+    fun saveAndConnect() {
+        val current = _uiState.value.settings
+        _uiState.update { it.copy(portInput = current.port.toString()) }
+        settingsRepository.save(current)
+        viewModelScope.launch {
+            deckTransport.connect(current)
+        }
+    }
+
+    fun connect() {
+        val current = _uiState.value.settings
+        viewModelScope.launch {
+            deckTransport.connect(current)
+        }
+    }
+
+    fun disconnect() {
+        viewModelScope.launch {
+            deckTransport.disconnect()
+        }
+    }
+
+    fun selectMode(modeId: String) {
+        if (_uiState.value.transitioningModeId != null) return
+        _uiState.update { it.copy(transitioningModeId = modeId, commandFeedback = null) }
+        viewModelScope.launch {
+            try {
+                val updated = deckTransport.setMode(modeId)
+                _uiState.update {
+                    it.copy(
+                        transitioningModeId = null,
+                        deckState = updated
+                    )
+                }
+            } catch (error: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        transitioningModeId = null,
+                        commandFeedback = CommandFeedback(
+                            title = "Mode Transition",
+                            message = error.message ?: "Failed to switch Mode.",
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun executeQuickAction(button: DeckButton) {
+        viewModelScope.launch {
+            try {
+                val result = deckTransport.executeCommand(button.command)
+                val details = formatCommandDetails(result.data)
+                _uiState.update {
+                    it.copy(
+                        commandFeedback = CommandFeedback(
+                            title = button.label,
+                            message = result.message.ifBlank {
+                                if (result.success) "Completed" else "Command failed"
+                            },
+                            details = details,
+                            isError = !result.success
+                        )
+                    )
+                }
+            } catch (error: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        commandFeedback = CommandFeedback(
+                            title = button.label,
+                            message = error.message ?: "Command dispatch failed.",
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissFeedback() {
+        _uiState.update { it.copy(commandFeedback = null) }
+    }
+
+    fun selectLauncherPreset(presetId: String) {
+        _uiState.update { it.copy(selectedLauncherId = presetId) }
+    }
+
+    fun saveLauncherPreset() {
+        val currentConfig = _uiState.value.deckConfiguration ?: return
+        val chosenId = _uiState.value.selectedLauncherId.ifBlank { currentConfig.selectedGamingLauncherId }
+        _uiState.update { it.copy(isSavingConfiguration = true) }
+        viewModelScope.launch {
+            try {
+                val saved = deckTransport.updateConfiguration(
+                    currentConfig.copy(selectedGamingLauncherId = chosenId)
+                )
+                val presetName = saved.launcherPresets
+                    .firstOrNull { it.id.equals(saved.selectedGamingLauncherId, ignoreCase = true) }
+                    ?.name ?: saved.selectedGamingLauncherId
+                _uiState.update {
+                    it.copy(
+                        deckConfiguration = saved,
+                        selectedLauncherId = saved.selectedGamingLauncherId,
+                        isSavingConfiguration = false,
+                        commandFeedback = CommandFeedback(
+                            title = "Launcher Preset",
+                            message = "$presetName saved (applies on next Gaming activation)."
+                        )
+                    )
+                }
+            } catch (error: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isSavingConfiguration = false,
+                        commandFeedback = CommandFeedback(
+                            title = "Launcher Preset",
+                            message = error.message ?: "Failed to save Deck Configuration.",
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun loadConfiguration() {
+        viewModelScope.launch {
+            runCatching { deckTransport.getConfiguration() }
+                .onSuccess { config ->
+                    _uiState.update {
+                        it.copy(
+                            deckConfiguration = config,
+                            selectedLauncherId = config.selectedGamingLauncherId
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun formatCommandDetails(data: Map<String, Any?>?): String? {
+        if (data.isNullOrEmpty()) return null
+        val machine = data["machineName"]
+        val memory = data["agentMemoryMb"]
+        val cpus = data["processorCount"]
+        val uptime = data["uptimeMinutes"]
+        if (machine != null || memory != null || cpus != null || uptime != null) {
+            return listOfNotNull(
+                machine?.let { "Host: $it" },
+                memory?.let { "Agent RAM: $it MB" },
+                cpus?.let { "CPUs: $it" },
+                uptime?.let { "Uptime: $it min" }
+            ).joinToString(" • ")
+        }
+        return data.entries.joinToString(" • ") { (k, v) -> "$k: $v" }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            deckTransport.disconnect()
+        }
+    }
+}
