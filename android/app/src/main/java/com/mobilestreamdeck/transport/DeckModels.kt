@@ -1,16 +1,31 @@
 package com.mobilestreamdeck.transport
 
+object DeckModeIds {
+    const val IDLE = "idle"
+}
+
+object CommandActions {
+    const val FULL_RESET = "FullReset"
+}
+
 /**
  * Snapshot of the current PC Agent deck state.
  * Field names match the camelCase JSON serialized by MobileStreamDeck.Contracts.DeckState.
  */
 data class DeckState(
-    val activeModeId: String = "idle",
+    val activeModeId: String = DeckModeIds.IDLE,
     val availableModes: List<DeckModeSummary> = emptyList(),
     val buttons: List<DeckButton> = emptyList(),
     val updatedAt: String = "",
     val activeAudioDevice: AudioDeviceInfo? = null
-)
+) {
+    fun withActiveMode(modeId: String): DeckState = copy(
+        activeModeId = modeId,
+        availableModes = availableModes.map { mode ->
+            mode.copy(isActive = mode.id.equals(modeId, ignoreCase = true))
+        }
+    )
+}
 
 data class DeckModeSummary(
     val id: String = "",

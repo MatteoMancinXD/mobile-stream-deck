@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobilestreamdeck.settings.AgentSettings
 import com.mobilestreamdeck.settings.SettingsRepository
+import com.mobilestreamdeck.transport.CommandActions
+import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
 import com.mobilestreamdeck.transport.DeckButton
 import com.mobilestreamdeck.transport.DeckConfiguration
+import com.mobilestreamdeck.transport.DeckModeIds
 import com.mobilestreamdeck.transport.DeckModeSummary
 import com.mobilestreamdeck.transport.DeckState
 import com.mobilestreamdeck.transport.DeckTransport
@@ -162,14 +165,37 @@ class DeckViewModel(
     }
 
     fun executeQuickAction(button: DeckButton) {
+        dispatchCommand(
+            title = button.label,
+            request = button.command
+        )
+    }
+
+    fun executeFullReset() {
+        dispatchCommand(
+            title = "CHIUDI TUTTO",
+            request = CommandRequest(action = CommandActions.FULL_RESET)
+        ) { state ->
+            state.copy(
+                deckState = state.deckState?.withActiveMode(DeckModeIds.IDLE)
+            )
+        }
+    }
+
+    private fun dispatchCommand(
+        title: String,
+        request: CommandRequest,
+        onSuccessState: (DeckUiState) -> DeckUiState = { it }
+    ) {
         viewModelScope.launch {
             try {
-                val result = deckTransport.executeCommand(button.command)
+                val result = deckTransport.executeCommand(request)
                 val details = formatCommandDetails(result.data)
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val nextState = if (result.success) onSuccessState(state) else state
+                    nextState.copy(
                         commandFeedback = CommandFeedback(
-                            title = button.label,
+                            title = title,
                             message = result.message.ifBlank {
                                 if (result.success) "Completed" else "Command failed"
                             },
@@ -182,7 +208,7 @@ class DeckViewModel(
                 _uiState.update {
                     it.copy(
                         commandFeedback = CommandFeedback(
-                            title = button.label,
+                            title = title,
                             message = error.message ?: "Command dispatch failed.",
                             isError = true
                         )

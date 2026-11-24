@@ -372,6 +372,50 @@ class DeckViewModelTest {
         assertEquals(false, viewModel.uiState.value.isSavingConfiguration)
         assertEquals(false, viewModel.uiState.value.commandFeedback?.isError)
     }
+
+    @Test
+    fun `executeFullReset dispatches FullReset command, shows feedback, and transitions Deck to Idle`() = runTest(testDispatcher) {
+        val dispatched = mutableListOf<CommandRequest>()
+        val transport = FakeDeckTransport(
+            onConnect = {
+                emitStatus(ConnectionStatus.Connected)
+                emitDeckState(
+                    DeckState(
+                        activeModeId = "gaming",
+                        availableModes = listOf(
+                            DeckModeSummary("idle", "Idle", "home", isActive = false),
+                            DeckModeSummary("gaming", "Gaming", "sports_esports", isActive = true)
+                        )
+                    )
+                )
+            },
+            onExecuteCommand = { request ->
+                dispatched += request
+                CommandResult(
+                    commandId = "cmd-reset",
+                    action = request.action,
+                    success = true,
+                    message = "Full Reset completed: all apps closed and Deck returned to Idle."
+                )
+            }
+        )
+        val repo = FakeSettingsRepository(AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "tok"))
+        val viewModel = DeckViewModel(repo, transport)
+
+        viewModel.connect()
+        advanceUntilIdle()
+
+        viewModel.executeFullReset()
+        advanceUntilIdle()
+
+        assertEquals(listOf(CommandRequest(action = "FullReset")), dispatched)
+        val ui = viewModel.uiState.value
+        assertEquals("idle", ui.deckState?.activeModeId)
+        assertEquals("Idle", ui.activeMode?.name)
+        assertEquals("CHIUDI TUTTO", ui.commandFeedback?.title)
+        assertEquals(false, ui.commandFeedback?.isError)
+        assertTrue(ui.commandFeedback?.message?.contains("Full Reset completed") == true)
+    }
 }
 
 private class FakeSettingsRepository(

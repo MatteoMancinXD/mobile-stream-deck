@@ -101,6 +101,7 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
                 onOpenSettingsClick = { selectedTab = AppTab.Settings },
                 onSelectMode = viewModel::selectMode,
                 onQuickActionClick = viewModel::executeQuickAction,
+                onFullResetConfirm = viewModel::executeFullReset,
                 onDismissFeedback = viewModel::dismissFeedback,
                 modifier = Modifier.padding(innerPadding)
             )

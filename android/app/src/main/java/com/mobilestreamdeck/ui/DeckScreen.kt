@@ -17,18 +17,27 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,12 +48,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mobilestreamdeck.settings.AgentSettings
 import com.mobilestreamdeck.transport.AudioDeviceInfo
+import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
 import com.mobilestreamdeck.transport.DeckButton
 import com.mobilestreamdeck.transport.DeckModeSummary
 import com.mobilestreamdeck.transport.DeckState
 import com.mobilestreamdeck.ui.theme.MobileStreamDeckTheme
+
+private enum class FullResetConfirmationStep {
+    None,
+    Step1,
+    Step2
+}
 
 @Composable
 fun DeckScreen(
@@ -54,9 +70,12 @@ fun DeckScreen(
     onOpenSettingsClick: () -> Unit,
     onSelectMode: (String) -> Unit = {},
     onQuickActionClick: (DeckButton) -> Unit = {},
+    onFullResetConfirm: () -> Unit = {},
     onDismissFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var confirmationStep by remember { mutableStateOf(FullResetConfirmationStep.None) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -100,21 +119,25 @@ fun DeckScreen(
                 )
             }
 
+            val quickActions = state.buttons
+                .filterNot { it.command.action.equals(CommandActions.FULL_RESET, ignoreCase = true) }
+                .sortedBy { it.order }
+
             Text(
-                text = "Quick Actions (${state.buttons.size})",
+                text = "Quick Actions (${quickActions.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
 
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 140.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 items(
-                    items = state.buttons.sortedBy { it.order },
+                    items = quickActions,
                     key = { it.id }
                 ) { button ->
                     DeckButtonTile(
@@ -123,8 +146,22 @@ fun DeckScreen(
                     )
                 }
             }
+
+            FullResetSection(
+                onClick = { confirmationStep = FullResetConfirmationStep.Step1 }
+            )
         }
     }
+
+    FullResetConfirmationDialogs(
+        step = confirmationStep,
+        onAdvanceToStep2 = { confirmationStep = FullResetConfirmationStep.Step2 },
+        onDismiss = { confirmationStep = FullResetConfirmationStep.None },
+        onConfirmFinal = {
+            confirmationStep = FullResetConfirmationStep.None
+            onFullResetConfirm()
+        }
+    )
 }
 
 private data class ConnectionStatusUi(
@@ -448,6 +485,106 @@ private fun EmptyDeckPlaceholder(
             OutlinedButton(onClick = onOpenSettingsClick) {
                 Text("Open Settings")
             }
+        }
+    }
+}
+
+@Composable
+private fun FullResetSection(onClick: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("full-reset-button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.PowerSettingsNew,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.size(8.dp))
+            Text(
+                text = "CHIUDI TUTTO",
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullResetConfirmationDialogs(
+    step: FullResetConfirmationStep,
+    onAdvanceToStep2: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirmFinal: () -> Unit
+) {
+    when (step) {
+        FullResetConfirmationStep.None -> Unit
+        FullResetConfirmationStep.Step1 -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                modifier = Modifier.testTag("full-reset-step1-dialog"),
+                title = { Text("CHIUDI TUTTO — Step 1 of 2") },
+                text = {
+                    Text(
+                        "All open desktop apps—including web browsers and Safety Whitelist apps—" +
+                            "will be asked to close gracefully, default audio will be restored, " +
+                            "Clean will run, and the Deck will return to Idle."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onAdvanceToStep2,
+                        modifier = Modifier.testTag("full-reset-step1-confirm")
+                    ) {
+                        Text("Continue")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("full-reset-step1-cancel")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+        FullResetConfirmationStep.Step2 -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                modifier = Modifier.testTag("full-reset-step2-dialog"),
+                title = { Text("Final Confirmation — Step 2 of 2") },
+                text = {
+                    Text("Are you sure you want to execute Full Reset (CHIUDI TUTTO) now?")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onConfirmFinal,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.testTag("full-reset-step2-confirm")
+                    ) {
+                        Text("Confirm CHIUDI TUTTO")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("full-reset-step2-cancel")
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
     }
 }

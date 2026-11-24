@@ -121,4 +121,79 @@ class DeckAndSettingsScreenTest {
         composeRule.onNodeWithText("Save Launcher Preset").performClick()
         assertEquals(true, saved)
     }
+
+    @Test
+    fun deckScreen_chiudiTutto_cancelAtStep1_sendsZeroCommands() {
+        var fullResetCount = 0
+        setConnectedDeckContent(onFullResetConfirm = { fullResetCount++ })
+
+        composeRule.onNodeWithTag("full-reset-button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("full-reset-step1-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("full-reset-step1-cancel").performClick()
+
+        composeRule.onNodeWithTag("full-reset-step1-dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("full-reset-step2-dialog").assertDoesNotExist()
+        assertEquals(0, fullResetCount)
+    }
+
+    @Test
+    fun deckScreen_chiudiTutto_cancelAtStep2_sendsZeroCommands() {
+        var fullResetCount = 0
+        setConnectedDeckContent(onFullResetConfirm = { fullResetCount++ })
+
+        composeRule.onNodeWithTag("full-reset-button").performClick()
+        composeRule.onNodeWithTag("full-reset-step1-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("full-reset-step1-confirm").performClick()
+
+        composeRule.onNodeWithTag("full-reset-step2-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("full-reset-step2-cancel").performClick()
+
+        composeRule.onNodeWithTag("full-reset-step2-dialog").assertDoesNotExist()
+        assertEquals(0, fullResetCount)
+    }
+
+    @Test
+    fun deckScreen_chiudiTutto_dispatchesOnlyAfterBothConfirmations() {
+        var fullResetCount = 0
+        setConnectedDeckContent(onFullResetConfirm = { fullResetCount++ })
+
+        composeRule.onNodeWithTag("full-reset-button").performClick()
+        composeRule.onNodeWithTag("full-reset-step1-confirm").performClick()
+        assertEquals(0, fullResetCount)
+
+        composeRule.onNodeWithTag("full-reset-step2-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("full-reset-step2-confirm").performClick()
+
+        composeRule.onNodeWithTag("full-reset-step2-dialog").assertDoesNotExist()
+        assertEquals(1, fullResetCount)
+    }
+
+    private fun setConnectedDeckContent(onFullResetConfirm: () -> Unit) {
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = connectedDeckState(),
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {},
+                    onFullResetConfirm = onFullResetConfirm
+                )
+            }
+        }
+    }
+
+    private fun connectedDeckState(): DeckUiState = DeckUiState(
+        settings = AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "tok"),
+        connectionStatus = ConnectionStatus.Connected,
+        deckState = DeckState(
+            activeModeId = "dev",
+            availableModes = listOf(
+                DeckModeSummary("idle", "Idle", "home", isActive = false),
+                DeckModeSummary("dev", "DEV", "code", isActive = true)
+            ),
+            buttons = listOf(
+                DeckButton("vol-up", "Volume +", "volume_up", CommandRequest("VolumeUp"), order = 1)
+            )
+        )
+    )
 }
