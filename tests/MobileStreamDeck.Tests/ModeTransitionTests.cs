@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 using MobileStreamDeck.Agent.Hubs;
 using MobileStreamDeck.Agent.Services;
 using MobileStreamDeck.Contracts;
@@ -31,8 +33,8 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -43,7 +45,7 @@ public sealed class ModeTransitionTests : IDisposable
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Gaming, state!.ActiveModeId);
         Assert.Equal("dev-2", audioDevices.CurrentDefaultId);
-        Assert.Equal("Cuffie (HyperX Cloud 3)", state.ActiveAudioDevice?.Name);
+        Assert.Equal("Cuffie (HyperX Cloud III)", state.ActiveAudioDevice?.Name);
         Assert.Equal(["discord:", "spotify:", "uplay://"], launcher.LaunchedTargets);
         Assert.Contains("close-explorer", log);
         Assert.Contains("broadcast:gaming", log);
@@ -65,8 +67,8 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -83,7 +85,7 @@ public sealed class ModeTransitionTests : IDisposable
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Studio, state!.ActiveModeId);
         Assert.Equal("dev-1", audioDevices.CurrentDefaultId);
-        Assert.Equal("Autoparlanti (Echo dot)", state.ActiveAudioDevice?.Name);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", state.ActiveAudioDevice?.Name);
         Assert.Contains(201, windowProcesses.ClosedProcessIds);
         Assert.Contains(203, windowProcesses.ClosedProcessIds);
         Assert.DoesNotContain(202, windowProcesses.ClosedProcessIds);
@@ -119,8 +121,8 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -142,6 +144,136 @@ public sealed class ModeTransitionTests : IDisposable
     }
 
     [Fact]
+    public async Task IdleToDev_ResolvesLocalAntigravityInstallation_WhenPresent()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var expectedExe = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Antigravity",
+            "Antigravity.exe");
+        var service = CreateProfileService(
+            windowProcesses,
+            launcher,
+            audioDevices,
+            hub,
+            fileExists: path => string.Equals(path, expectedExe, StringComparison.OrdinalIgnoreCase));
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
+        Assert.Equal([expectedExe, "https://github.com"], launcher.LaunchedTargets);
+    }
+
+    [Fact]
+    public async Task IdleToDev_UsesExplicitConfiguredAntigravityPath_WhenCustomized()
+    {
+        const string customPath = @"D:\Tools\Antigravity\Antigravity.exe";
+        var config = new DeckConfigurationService(ConfigPath);
+        var devMode = config.Current.Modes.Single(m => m.Id == DeckModeIds.Dev);
+        var updatedModes = config.Current.Modes
+            .Select(m => m.Id == DeckModeIds.Dev ? devMode with { Apps = [customPath] } : m)
+            .ToList();
+        Assert.Null(config.TryUpdate(config.Current with { Modes = updatedModes }));
+
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var clean = new CleanService(windowProcesses, config);
+        var audioOutput = new AudioOutputService(audioDevices, config);
+        var service = new DeckProfileService(
+            config,
+            hub,
+            audioDevices,
+            clean,
+            audioOutput,
+            launcher,
+            windowProcesses,
+            fileExists: _ => true);
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+
+        Assert.NotNull(state);
+        Assert.Equal([customPath, "https://github.com"], launcher.LaunchedTargets);
+    }
+
+    [Fact]
+    public async Task DevTransition_WhenAntigravityThrows_LogsError_StillOpensGitHub_UpdatesMode_AndBroadcastsState()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(
+            log,
+            onStart: target =>
+            {
+                if (string.Equals(target, "antigravity", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new Win32Exception("The system cannot find the file specified.");
+                }
+
+                return true;
+            });
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var logger = new RecordingLogger<DeckProfileService>();
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub, logger: logger);
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
+        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+        Assert.Single(hub.BroadcastedStates);
+        Assert.Equal(DeckModeIds.Dev, hub.BroadcastedStates[0].ActiveModeId);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("antigravity", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GamingAndStudioTransitions_WhenUrlSpotifyOrLauncherFails_ContinueRemainingLaunches_AndBroadcastState()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(
+            log,
+            onStart: target => target switch
+            {
+                "uplay://" => false,
+                "https://notebooklm.google.com" => throw new InvalidOperationException("Browser failed"),
+                "spotify:search:Lofi%20Study%202026" => throw new InvalidOperationException("Spotify URI failed"),
+                _ => true
+            });
+        var audioDevices = new RecordingAudioDeviceService(
+            [
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
+            ],
+            log);
+        var hub = new RecordingDeckHubContext(log);
+        var logger = new RecordingLogger<DeckProfileService>();
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub, logger: logger);
+
+        var gamingState = await service.TrySetActiveModeAsync(DeckModeIds.Gaming);
+        Assert.NotNull(gamingState);
+        Assert.Equal(DeckModeIds.Gaming, gamingState!.ActiveModeId);
+        Assert.Equal(["discord:", "spotify:"], launcher.LaunchedTargets);
+
+        launcher.LaunchedTargets.Clear();
+        var studioState = await service.TrySetActiveModeAsync(DeckModeIds.Studio);
+        Assert.NotNull(studioState);
+        Assert.Equal(DeckModeIds.Studio, studioState!.ActiveModeId);
+        Assert.Equal(["https://webeep.polimi.it"], launcher.LaunchedTargets);
+        Assert.Equal(2, hub.BroadcastedStates.Count);
+        Assert.True(logger.Entries.Count >= 3);
+    }
+
+    [Fact]
     public async Task DevToIdle_ClosesAntigravity_LeavesWhitelistedBrowserUntouched_AndReturnsToIdle()
     {
         var log = new List<string>();
@@ -154,7 +286,7 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -189,8 +321,8 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -230,8 +362,8 @@ public sealed class ModeTransitionTests : IDisposable
         var launcher = new RecordingProcessLauncher(log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
             ],
             log);
         var hub = new RecordingDeckHubContext(log);
@@ -244,16 +376,61 @@ public sealed class ModeTransitionTests : IDisposable
         Assert.Contains(205, windowProcesses.ClosedProcessIds);
     }
 
+    [Fact]
+    public async Task ModeTransition_NeverClosesAncestorTerminalChainHostingPcAgent()
+    {
+        var currentPid = Environment.ProcessId;
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService(
+            [
+                new ProcessSnapshot(1000, "WindowsTerminal", HasMainWindow: true, SessionId: 1, ParentProcessId: 0),
+                new ProcessSnapshot(1001, "powershell", HasMainWindow: true, SessionId: 1, ParentProcessId: 1000),
+                new ProcessSnapshot(1002, "dotnet", HasMainWindow: false, SessionId: 1, ParentProcessId: 1001),
+                new ProcessSnapshot(currentPid, "MobileStreamDeck.Agent", HasMainWindow: false, SessionId: 1, ParentProcessId: 1002),
+                new ProcessSnapshot(2000, "notepad", HasMainWindow: true, SessionId: 1, ParentProcessId: 51)
+            ],
+            log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService(
+            [
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
+            ],
+            log);
+        var hub = new RecordingDeckHubContext(log);
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub);
+
+        await service.TrySetActiveModeAsync(DeckModeIds.Gaming);
+        await service.TrySetActiveModeAsync(DeckModeIds.Idle);
+
+        Assert.DoesNotContain(currentPid, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1002, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1001, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1000, windowProcesses.ClosedProcessIds);
+        Assert.Contains(2000, windowProcesses.ClosedProcessIds);
+    }
+
     private DeckProfileService CreateProfileService(
         RecordingWindowProcessService windowProcesses,
         RecordingProcessLauncher launcher,
         RecordingAudioDeviceService audioDevices,
-        RecordingDeckHubContext hub)
+        RecordingDeckHubContext hub,
+        Func<string, bool>? fileExists = null,
+        ILogger<DeckProfileService>? logger = null)
     {
         var config = new DeckConfigurationService(ConfigPath);
         var clean = new CleanService(windowProcesses, config);
         var audioOutput = new AudioOutputService(audioDevices, config);
-        return new DeckProfileService(config, hub, audioDevices, clean, audioOutput, launcher, windowProcesses);
+        return new DeckProfileService(
+            config,
+            hub,
+            audioDevices,
+            clean,
+            audioOutput,
+            launcher,
+            windowProcesses,
+            logger,
+            fileExists ?? (_ => false));
     }
 
     private sealed class RecordingWindowProcessService(
@@ -286,16 +463,38 @@ public sealed class ModeTransitionTests : IDisposable
         }
     }
 
-    private sealed class RecordingProcessLauncher(List<string> log) : IProcessLauncher
+    private sealed class RecordingProcessLauncher(List<string> log, Func<string, bool>? onStart = null) : IProcessLauncher
     {
         public List<string> LaunchedTargets { get; } = [];
 
         public bool Start(string fileName, string? arguments = null, bool useShellExecute = true)
         {
+            var result = onStart?.Invoke(fileName) ?? true;
+            if (!result)
+            {
+                return false;
+            }
+
             LaunchedTargets.Add(fileName);
             log.Add($"launch:{fileName}");
             return true;
         }
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private sealed class RecordingAudioDeviceService(

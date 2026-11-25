@@ -1,9 +1,12 @@
+using System.ComponentModel;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using MobileStreamDeck.Agent.Hubs;
 using MobileStreamDeck.Agent.Services;
 using MobileStreamDeck.Contracts;
 
@@ -117,8 +120,8 @@ public sealed class PcAgentHttpTests : IDisposable
 
         Assert.NotNull(configuration);
         Assert.Equal(Token, configuration!.PairingToken);
-        Assert.Equal("Autoparlanti (Echo dot)", configuration.DefaultAudioDevice);
-        Assert.Equal("Cuffie (HyperX Cloud 3)", configuration.GamingAudioDevice);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", configuration.DefaultAudioDevice);
+        Assert.Equal("Cuffie (HyperX Cloud III)", configuration.GamingAudioDevice);
         Assert.Equal("ubisoft", configuration.SelectedGamingLauncherId);
         Assert.Equal(["ubisoft", "steam", "epic"], configuration.LauncherPresets.Select(p => p.Id));
         Assert.Contains("chrome", configuration.SafetyWhitelist);
@@ -383,15 +386,15 @@ public sealed class PcAgentHttpTests : IDisposable
         SeedConfiguration(Token);
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
         ]);
         using var agent = StartAgent(audioDevices: audioDevices);
         var client = AuthorizedClient(agent);
 
         var initialState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
         Assert.NotNull(initialState?.ActiveAudioDevice);
-        Assert.Equal("Autoparlanti (Echo dot)", initialState!.ActiveAudioDevice!.Name);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", initialState!.ActiveAudioDevice!.Name);
 
         var switchResponse = await client.PostAsJsonAsync(
             "/api/commands",
@@ -403,7 +406,7 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal(ActionType.SwitchAudio, switchResult.Action);
 
         var updatedState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
-        Assert.Equal("Cuffie (HyperX Cloud 3)", updatedState!.ActiveAudioDevice?.Name);
+        Assert.Equal("Cuffie (HyperX Cloud III)", updatedState!.ActiveAudioDevice?.Name);
 
         var missingResponse = await client.PostAsJsonAsync(
             "/api/commands",
@@ -432,8 +435,8 @@ public sealed class PcAgentHttpTests : IDisposable
         ]);
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
         ]);
         var launcher = new RecordingProcessLauncher();
         using var agent = StartAgent(windowProcesses, audioDevices, launcher);
@@ -442,7 +445,7 @@ public sealed class PcAgentHttpTests : IDisposable
         var gamingResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("gaming"));
         Assert.Equal(HttpStatusCode.OK, gamingResponse.StatusCode);
         var gamingState = await gamingResponse.Content.ReadFromJsonAsync<DeckState>();
-        Assert.Equal("Cuffie (HyperX Cloud 3)", gamingState!.ActiveAudioDevice?.Name);
+        Assert.Equal("Cuffie (HyperX Cloud III)", gamingState!.ActiveAudioDevice?.Name);
         Assert.Equal(["discord:", "spotify:", "uplay://"], launcher.LaunchedTargets);
 
         var config = await client.GetFromJsonAsync<DeckConfiguration>("/api/deck/configuration");
@@ -454,7 +457,7 @@ public sealed class PcAgentHttpTests : IDisposable
         var studioResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest("studio"));
         Assert.Equal(HttpStatusCode.OK, studioResponse.StatusCode);
         var studioState = await studioResponse.Content.ReadFromJsonAsync<DeckState>();
-        Assert.Equal("Autoparlanti (Echo dot)", studioState!.ActiveAudioDevice?.Name);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", studioState!.ActiveAudioDevice?.Name);
         Assert.Contains(201, windowProcesses.ClosedProcessIds);
         Assert.Contains(203, windowProcesses.ClosedProcessIds);
         Assert.DoesNotContain(202, windowProcesses.ClosedProcessIds);
@@ -482,8 +485,8 @@ public sealed class PcAgentHttpTests : IDisposable
         ]);
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: false),
-            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: true)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: false),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: true)
         ]);
         using var agent = StartAgent(windowProcesses, audioDevices);
 
@@ -511,7 +514,7 @@ public sealed class PcAgentHttpTests : IDisposable
         var state = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Idle, state!.ActiveModeId);
-        Assert.Equal("Autoparlanti (Echo dot)", state.ActiveAudioDevice?.Name);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", state.ActiveAudioDevice?.Name);
     }
 
     [Fact]
@@ -527,6 +530,182 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Contains("Conferma CHIUDI TUTTO", html);
     }
 
+    [Theory]
+    [InlineData(ActionType.SleepPc, "sleep", "SLEEP_FAILED")]
+    [InlineData(ActionType.RestartPc, "restart", "RESTART_FAILED")]
+    [InlineData(ActionType.ShutdownPc, "shutdown", "SHUTDOWN_FAILED")]
+    public async Task PowerActions_ViaCommandsEndpoint_InvokeSystemActionsAndReturnStructuredResult(
+        ActionType action,
+        string expectedCall,
+        string expectedErrorCode)
+    {
+        SeedConfiguration(Token);
+        var system = new RecordingSystemActions();
+        using var agent = StartAgent(systemActions: system);
+        var client = AuthorizedClient(agent);
+
+        var okResponse = await client.PostAsJsonAsync("/api/commands", new CommandRequest(action));
+        Assert.Equal(HttpStatusCode.OK, okResponse.StatusCode);
+        var okResult = await okResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.NotNull(okResult);
+        Assert.True(okResult!.Success);
+        Assert.Equal(action, okResult.Action);
+        Assert.Equal([expectedCall], system.Calls);
+
+        system.ShouldSucceed = false;
+        var failResponse = await client.PostAsJsonAsync("/api/commands", new CommandRequest(action));
+        Assert.Equal(HttpStatusCode.OK, failResponse.StatusCode);
+        var failResult = await failResponse.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.NotNull(failResult);
+        Assert.False(failResult!.Success);
+        Assert.Equal(expectedErrorCode, failResult.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DeckState_Exposes12OrderedBaseButtons_AndUpTo3ModeButtons()
+    {
+        SeedConfiguration(Token);
+        using var agent = StartAgent();
+        var client = AuthorizedClient(agent);
+
+        var idleState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.NotNull(idleState);
+        Assert.Equal(12, idleState!.Buttons.Count);
+        Assert.Equal(
+            [
+                "Volume -",
+                "Volume +",
+                "Mute",
+                "Prev",
+                "Play/Pause",
+                "Next",
+                "Clean",
+                "System Stats",
+                "Lock PC",
+                "Sleep",
+                "Restart",
+                "Shutdown"
+            ],
+            idleState.Buttons.Select(b => b.Label));
+        Assert.All(idleState.Buttons, b => Assert.False(string.IsNullOrWhiteSpace(b.Icon)));
+        Assert.Equal(
+            [
+                ActionType.VolumeDown,
+                ActionType.VolumeUp,
+                ActionType.VolumeMute,
+                ActionType.MediaPrevious,
+                ActionType.MediaPlayPause,
+                ActionType.MediaNext,
+                ActionType.Clean,
+                ActionType.GetSystemStats,
+                ActionType.LockScreen,
+                ActionType.SleepPc,
+                ActionType.RestartPc,
+                ActionType.ShutdownPc
+            ],
+            idleState.Buttons.Select(b => b.Command.Action));
+
+        var modeResponse = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest(DeckModeIds.Gaming));
+        Assert.Equal(HttpStatusCode.OK, modeResponse.StatusCode);
+        var gamingState = await modeResponse.Content.ReadFromJsonAsync<DeckState>();
+        Assert.NotNull(gamingState);
+        Assert.Equal(15, gamingState!.Buttons.Count);
+    }
+
+    [Fact]
+    public async Task WebTester_PromptsForConfirmationBeforeRestartOrShutdown()
+    {
+        SeedConfiguration(Token);
+        using var agent = StartAgent();
+
+        var html = await agent.CreateClient().GetStringAsync("/");
+
+        Assert.Contains("RestartPc", html);
+        Assert.Contains("ShutdownPc", html);
+        Assert.Contains("confirm(", html);
+    }
+
+    [Fact]
+    public async Task DevModeTransition_OverHttp_ResolvesAntigravityExecutableThroughProcessLauncher()
+    {
+        SeedConfiguration(Token);
+        var launcher = new RecordingProcessLauncher();
+        using var agent = StartAgent(processLauncher: launcher);
+        var client = AuthorizedClient(agent);
+
+        var response = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest(DeckModeIds.Dev));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var localAntigravity = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Antigravity",
+            "Antigravity.exe");
+        var expectedFirstTarget = File.Exists(localAntigravity) ? localAntigravity : "antigravity";
+        Assert.Equal([expectedFirstTarget, "https://github.com"], launcher.LaunchedTargets);
+    }
+
+    [Fact]
+    public async Task DevModeTransition_OverHttp_WhenAntigravityFailsToLaunch_ReturnsOkAndStillOpensGitHub()
+    {
+        SeedConfiguration(Token);
+        var launcher = new RecordingProcessLauncher(target =>
+        {
+            if (string.Equals(Path.GetFileNameWithoutExtension(target), "antigravity", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new Win32Exception("The system cannot find the file specified.");
+            }
+
+            return true;
+        });
+        using var agent = StartAgent(processLauncher: launcher);
+        var client = AuthorizedClient(agent);
+
+        var response = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest(DeckModeIds.Dev));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var state = await response.Content.ReadFromJsonAsync<DeckState>();
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
+        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+    }
+
+    [Fact]
+    public async Task DevModeTransition_OverSignalR_WhenAntigravityFailsToLaunch_CompletesAndBroadcastsState()
+    {
+        SeedConfiguration(Token);
+        var launcher = new RecordingProcessLauncher(target =>
+        {
+            if (string.Equals(Path.GetFileNameWithoutExtension(target), "antigravity", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new Win32Exception("The system cannot find the file specified.");
+            }
+
+            return true;
+        });
+        var broadcasted = new List<DeckState>();
+        using var agent = StartAgent(
+            processLauncher: launcher,
+            configureServices: services =>
+                services.AddSingleton<IHubContext<DeckHub, IDeckHubClient>>(new RecordingDeckHubContext(broadcasted)));
+
+        using var scope = agent.Services.CreateScope();
+        var hub = new DeckHub(
+            scope.ServiceProvider.GetRequiredService<CommandDispatcher>(),
+            scope.ServiceProvider.GetRequiredService<DeckProfileService>(),
+            scope.ServiceProvider.GetRequiredService<DeckConfigurationService>())
+        {
+            Context = new FakeHubCallerContext()
+        };
+
+        var state = await hub.SetMode(DeckModeIds.Dev);
+
+        Assert.Equal(DeckModeIds.Dev, state.ActiveModeId);
+        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+        Assert.Single(broadcasted);
+        Assert.Equal(DeckModeIds.Dev, broadcasted[0].ActiveModeId);
+    }
+
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)
     {
         var client = agent.CreateClient();
@@ -540,17 +719,21 @@ public sealed class PcAgentHttpTests : IDisposable
     private WebApplicationFactory<Program> StartAgent(
         IWindowProcessService? windowProcesses = null,
         IAudioDeviceService? audioDevices = null,
-        IProcessLauncher? processLauncher = null) =>
+        IProcessLauncher? processLauncher = null,
+        ISystemActions? systemActions = null,
+        Action<IServiceCollection>? configureServices = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("DeckConfiguration:Path", ConfigPath);
+            builder.UseSetting("Logging:File:Enabled", "false");
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IProcessLauncher>(processLauncher ?? new NoOpProcessLauncher());
                 services.AddSingleton<IInputSender, NoOpInputSender>();
-                services.AddSingleton<ISystemActions, NoOpSystemActions>();
+                services.AddSingleton<ISystemActions>(systemActions ?? new NoOpSystemActions());
                 services.AddSingleton<IWindowProcessService>(windowProcesses ?? new FakeWindowProcessService([]));
                 services.AddSingleton<IAudioDeviceService>(audioDevices ?? new FakeAudioDeviceService([]));
+                configureServices?.Invoke(services);
             });
         });
 
@@ -581,14 +764,64 @@ public sealed class PcAgentHttpTests : IDisposable
         public bool Start(string fileName, string? arguments = null, bool useShellExecute = true) => true;
     }
 
-    private sealed class RecordingProcessLauncher : IProcessLauncher
+    private sealed class RecordingProcessLauncher(Func<string, bool>? onStart = null) : IProcessLauncher
     {
         public List<string> LaunchedTargets { get; } = [];
 
         public bool Start(string fileName, string? arguments = null, bool useShellExecute = true)
         {
+            var started = onStart?.Invoke(fileName) ?? true;
+            if (!started)
+            {
+                return false;
+            }
+
             LaunchedTargets.Add(fileName);
             return true;
+        }
+    }
+
+    private sealed class FakeHubCallerContext : HubCallerContext
+    {
+        public override string ConnectionId => "test-connection";
+        public override string? UserIdentifier => null;
+        public override System.Security.Claims.ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } =
+            new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public override void Abort() { }
+    }
+
+    private sealed class RecordingDeckHubContext(List<DeckState> broadcastedStates) : IHubContext<DeckHub, IDeckHubClient>
+    {
+        public IHubClients<IDeckHubClient> Clients { get; } = new RecordingClients(broadcastedStates);
+        public IGroupManager Groups => throw new NotSupportedException();
+
+        private sealed class RecordingClients(List<DeckState> broadcastedStates) : IHubClients<IDeckHubClient>
+        {
+            private readonly IDeckHubClient _client = new RecordingClient(broadcastedStates);
+
+            public IDeckHubClient All => _client;
+            public IDeckHubClient AllExcept(IReadOnlyList<string> excludedConnectionIds) => _client;
+            public IDeckHubClient Client(string connectionId) => _client;
+            public IDeckHubClient Clients(IReadOnlyList<string> connectionIds) => _client;
+            public IDeckHubClient Group(string groupName) => _client;
+            public IDeckHubClient GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => _client;
+            public IDeckHubClient Groups(IReadOnlyList<string> groupNames) => _client;
+            public IDeckHubClient User(string userId) => _client;
+            public IDeckHubClient Users(IReadOnlyList<string> userIds) => _client;
+        }
+
+        private sealed class RecordingClient(List<DeckState> broadcastedStates) : IDeckHubClient
+        {
+            public Task DeckStateChanged(DeckState state)
+            {
+                broadcastedStates.Add(state);
+                return Task.CompletedTask;
+            }
+
+            public Task CommandExecuted(CommandResult result) => Task.CompletedTask;
         }
     }
 
@@ -601,6 +834,41 @@ public sealed class PcAgentHttpTests : IDisposable
     private sealed class NoOpSystemActions : ISystemActions
     {
         public bool LockWorkStation() => true;
+        public bool Sleep() => true;
+        public bool Restart() => true;
+        public bool Shutdown() => true;
+        public SystemStatsSnapshot GetStats() => new("TEST-PC", 1, 1, TimeSpan.Zero);
+    }
+
+    private sealed class RecordingSystemActions : ISystemActions
+    {
+        public bool ShouldSucceed { get; set; } = true;
+        public List<string> Calls { get; } = [];
+
+        public bool LockWorkStation()
+        {
+            Calls.Add("lock");
+            return ShouldSucceed;
+        }
+
+        public bool Sleep()
+        {
+            Calls.Add("sleep");
+            return ShouldSucceed;
+        }
+
+        public bool Restart()
+        {
+            Calls.Add("restart");
+            return ShouldSucceed;
+        }
+
+        public bool Shutdown()
+        {
+            Calls.Add("shutdown");
+            return ShouldSucceed;
+        }
+
         public SystemStatsSnapshot GetStats() => new("TEST-PC", 1, 1, TimeSpan.Zero);
     }
 

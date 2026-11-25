@@ -25,8 +25,11 @@ public sealed class DeckProfileService(
     CleanService? cleanService = null,
     AudioOutputService? audioOutput = null,
     IProcessLauncher? processLauncher = null,
-    IWindowProcessService? windowProcesses = null)
+    IWindowProcessService? windowProcesses = null,
+    ILogger<DeckProfileService>? logger = null,
+    Func<string, bool>? fileExists = null)
 {
+    private readonly Func<string, bool> _fileExists = fileExists ?? File.Exists;
     private static readonly DeckModeSummary IdleSummary =
         new(DeckModeIds.Idle, "Idle", "power_settings_new", "Nessuna Mode attiva", IsActive: false);
 
@@ -97,10 +100,16 @@ public sealed class DeckProfileService(
 
             if (windowProcesses is not null && toClose.Count > 0)
             {
-                foreach (var process in windowProcesses.GetRunningProcesses())
+                var runningProcesses = windowProcesses.GetRunningProcesses();
+                var protectedPids = CleanService.GetProtectedProcessIds(runningProcesses, Environment.ProcessId);
+                foreach (var process in runningProcesses)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (process.HasMainWindow && toClose.Contains(CleanService.NormalizeProcessName(process.ProcessName)))
+                    var normalizedName = CleanService.NormalizeProcessName(process.ProcessName);
+                    if (!protectedPids.Contains(process.ProcessId) &&
+                        !CleanService.IsAgentProcess(normalizedName) &&
+                        process.HasMainWindow &&
+                        toClose.Contains(normalizedName))
                     {
                         windowProcesses.CloseMainWindow(process.ProcessId);
                     }
@@ -126,18 +135,18 @@ public sealed class DeckProfileService(
         {
             foreach (var app in incomingMode.Apps)
             {
-                var target = AppLaunchTargets.TryGetValue(app, out var mapped) ? mapped : app;
-                processLauncher.Start(target, useShellExecute: true);
+                var target = ResolveAppTarget(app);
+                TryLaunchTarget(processLauncher, target, $"app '{app}'", canonicalId);
             }
 
             foreach (var url in incomingMode.Urls)
             {
-                processLauncher.Start(url, useShellExecute: true);
+                TryLaunchTarget(processLauncher, url, "URL", canonicalId);
             }
 
             if (!string.IsNullOrWhiteSpace(incomingMode.SpotifyPlaylistUri))
             {
-                processLauncher.Start(incomingMode.SpotifyPlaylistUri, useShellExecute: true);
+                TryLaunchTarget(processLauncher, incomingMode.SpotifyPlaylistUri, "Spotify playlist URI", canonicalId);
             }
 
             if (incomingMode.UsesGamingLauncher)
@@ -146,8 +155,10 @@ public sealed class DeckProfileService(
                     .FirstOrDefault(p => string.Equals(p.Id, currentConfig.SelectedGamingLauncherId, StringComparison.OrdinalIgnoreCase));
                 if (preset is not null)
                 {
-                    processLauncher.Start(preset.Target, useShellExecute: true);
-                    launchedLauncherId = preset.Id;
+                    if (TryLaunchTarget(processLauncher, preset.Target, $"Launcher Preset '{preset.Id}'", canonicalId))
+                    {
+                        launchedLauncherId = preset.Id;
+                    }
                 }
             }
         }
@@ -201,6 +212,57 @@ public sealed class DeckProfileService(
             audioResult?.Success ?? false,
             cleanSummary,
             state);
+    }
+
+    private bool TryLaunchTarget(IProcessLauncher launcher, string target, string description, string modeId)
+    {
+        try
+        {
+            var started = launcher.Start(target, useShellExecute: true);
+            if (!started)
+            {
+                logger?.LogError(
+                    "Launch returned false for {Description} target '{Target}' during Mode Transition to '{ModeId}'.",
+                    description,
+                    target,
+                    modeId);
+            }
+
+            return started;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError(
+                ex,
+                "Failed to launch {Description} target '{Target}' during Mode Transition to '{ModeId}'.",
+                description,
+                target,
+                modeId);
+            return false;
+        }
+    }
+
+    private string ResolveAppTarget(string app)
+    {
+        if (AppLaunchTargets.TryGetValue(app, out var mapped))
+        {
+            return mapped;
+        }
+
+        if (string.Equals(app, "antigravity", StringComparison.OrdinalIgnoreCase))
+        {
+            var localExe = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs",
+                "Antigravity",
+                "Antigravity.exe");
+            if (_fileExists(localExe))
+            {
+                return localExe;
+            }
+        }
+
+        return app;
     }
 
     private static ModeDefinition? FindMode(DeckConfiguration config, string modeId) =>
@@ -310,14 +372,18 @@ internal static class DefaultDeckCatalog
 {
     public static IReadOnlyList<DeckButton> CreateBaseButtons() =>
     [
-        new("vol-up", "Volume +", "volume_up", new CommandRequest(ActionType.VolumeUp), Order: 1, Category: "Media", AccentColorHex: "#38BDF8"),
-        new("vol-down", "Volume -", "volume_down", new CommandRequest(ActionType.VolumeDown), Order: 2, Category: "Media", AccentColorHex: "#38BDF8"),
+        new("vol-down", "Volume -", "volume_down", new CommandRequest(ActionType.VolumeDown), Order: 1, Category: "Media", AccentColorHex: "#38BDF8"),
+        new("vol-up", "Volume +", "volume_up", new CommandRequest(ActionType.VolumeUp), Order: 2, Category: "Media", AccentColorHex: "#38BDF8"),
         new("vol-mute", "Mute", "volume_off", new CommandRequest(ActionType.VolumeMute), Order: 3, Category: "Media", AccentColorHex: "#F43F5E"),
-        new("media-play", "Play / Pause", "play_pause", new CommandRequest(ActionType.MediaPlayPause), Order: 4, Category: "Media", AccentColorHex: "#10B981"),
-        new("media-next", "Next Track", "skip_next", new CommandRequest(ActionType.MediaNext), Order: 5, Category: "Media", AccentColorHex: "#10B981"),
+        new("media-prev", "Prev", "skip_previous", new CommandRequest(ActionType.MediaPrevious), Order: 4, Category: "Media", AccentColorHex: "#10B981"),
+        new("media-play", "Play/Pause", "play_pause", new CommandRequest(ActionType.MediaPlayPause), Order: 5, Category: "Media", AccentColorHex: "#10B981"),
+        new("media-next", "Next", "skip_next", new CommandRequest(ActionType.MediaNext), Order: 6, Category: "Media", AccentColorHex: "#10B981"),
         new("sys-clean", "Clean", "cleaning_services", new CommandRequest(ActionType.Clean), Order: 80, Category: "System", AccentColorHex: "#10B981"),
         new("sys-stats", "System Stats", "monitoring", new CommandRequest(ActionType.GetSystemStats), Order: 90, Category: "System", AccentColorHex: "#A855F7"),
-        new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "System", AccentColorHex: "#EF4444")
+        new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "System", AccentColorHex: "#EF4444"),
+        new("sys-sleep", "Sleep", "bedtime", new CommandRequest(ActionType.SleepPc), Order: 100, Category: "Power", AccentColorHex: "#6366F1"),
+        new("sys-restart", "Restart", "restart_alt", new CommandRequest(ActionType.RestartPc), Order: 101, Category: "Power", AccentColorHex: "#F59E0B"),
+        new("sys-shutdown", "Shutdown", "power_settings_new", new CommandRequest(ActionType.ShutdownPc), Order: 102, Category: "Power", AccentColorHex: "#EF4444")
     ];
 
     /// <summary>
