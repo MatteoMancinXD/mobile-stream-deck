@@ -106,4 +106,4 @@ Build **Mobile Stream Deck**, a three-phase personal remote-control system consi
 
 - Domain terminology is governed by `GLOSSARY.md` at the repository root.
 - Key architectural decisions are recorded in `docs/adr/0001` through `docs/adr/0004`.
-- Implementation work is broken into 13 vertical tracer-bullet tickets under `.scratch/mobile-stream-deck/issues/` ordered by blocking dependencies (01–08 core MVP, 09–11 polish/power/landscape redesign milestone, 12–13 Azure `Cloud Relay`).
+- Implementation work is broken into 17 vertical tracer-bullet tickets under `.scratch/mobile-stream-deck/issues/` ordered by blocking dependencies (01–08 core MVP, 09–11 power actions & landscape Stream Deck redesign, 12–15 dual Antigravity / Idle & DEV shortcuts / universal audio toggle / visible System Stats popup / fullscreen & collapsible sidebar / vertical volume slider, 16–17 Azure `Cloud Relay`).

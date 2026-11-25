@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -66,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,9 +96,9 @@ import com.mobilestreamdeck.transport.DeckModeSummary
 import com.mobilestreamdeck.transport.DeckState
 import com.mobilestreamdeck.ui.theme.MobileStreamDeckTheme
 
-private const val GRID_COLUMNS = 5
+private const val EXPANDED_GRID_COLUMNS = 5
+private const val COLLAPSED_GRID_COLUMNS = 6
 private const val GRID_ROWS = 3
-private const val MAX_GRID_BUTTONS = GRID_COLUMNS * GRID_ROWS
 
 private enum class FullResetConfirmationStep {
     None,
@@ -120,8 +123,11 @@ fun DeckScreen(
 ) {
     var fullResetStep by remember { mutableStateOf(FullResetConfirmationStep.None) }
     var pendingPowerAction by remember { mutableStateOf<DeckButton?>(null) }
+    var isSidebarCollapsed by rememberSaveable { mutableStateOf(false) }
 
     val state = uiState.deckState
+    val gridColumns = if (isSidebarCollapsed) COLLAPSED_GRID_COLUMNS else EXPANDED_GRID_COLUMNS
+    val maxGridButtons = gridColumns * GRID_ROWS
     val activeModeLabel = when {
         uiState.transitioningModeId != null -> "Transitioning..."
         state == null -> "Offline"
@@ -135,20 +141,35 @@ fun DeckScreen(
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        LeftControlColumn(
-            status = uiState.connectionStatus,
-            activeModeLabel = activeModeLabel,
-            modes = state?.availableModes.orEmpty(),
-            transitioningModeId = uiState.transitioningModeId,
-            canFullReset = state != null,
-            onReconnectClick = onConnectClick,
-            onOpenSettingsClick = onOpenSettingsClick,
-            onSelectMode = onSelectMode,
-            onFullResetClick = { fullResetStep = FullResetConfirmationStep.Step1 },
-            modifier = Modifier
-                .width(196.dp)
-                .fillMaxHeight()
-        )
+        if (isSidebarCollapsed) {
+            CollapsedSidebarRail(
+                status = uiState.connectionStatus,
+                canFullReset = state != null,
+                onExpandClick = { isSidebarCollapsed = false },
+                onReconnectClick = onConnectClick,
+                onOpenSettingsClick = onOpenSettingsClick,
+                onFullResetClick = { fullResetStep = FullResetConfirmationStep.Step1 },
+                modifier = Modifier
+                    .width(54.dp)
+                    .fillMaxHeight()
+            )
+        } else {
+            LeftControlColumn(
+                status = uiState.connectionStatus,
+                activeModeLabel = activeModeLabel,
+                modes = state?.availableModes.orEmpty(),
+                transitioningModeId = uiState.transitioningModeId,
+                canFullReset = state != null,
+                onCollapseClick = { isSidebarCollapsed = true },
+                onReconnectClick = onConnectClick,
+                onOpenSettingsClick = onOpenSettingsClick,
+                onSelectMode = onSelectMode,
+                onFullResetClick = { fullResetStep = FullResetConfirmationStep.Step1 },
+                modifier = Modifier
+                    .width(196.dp)
+                    .fillMaxHeight()
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -178,7 +199,7 @@ fun DeckScreen(
                             (useVerticalSlider && isVolumeStepAction(button.command.action))
                     }
                     .sortedBy { it.order }
-                    .take(MAX_GRID_BUTTONS)
+                    .take(maxGridButtons)
 
                 Row(
                     modifier = Modifier
@@ -188,6 +209,7 @@ fun DeckScreen(
                 ) {
                     DeckButtonGrid(
                         buttons = gridButtons,
+                        columns = gridColumns,
                         onButtonClick = { button ->
                             if (requiresOneStepConfirmation(button.command.action)) {
                                 pendingPowerAction = button
@@ -246,12 +268,106 @@ fun DeckScreen(
 }
 
 @Composable
+private fun CollapsedSidebarRail(
+    status: ConnectionStatus,
+    canFullReset: Boolean,
+    onExpandClick: () -> Unit,
+    onReconnectClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    onFullResetClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val statusUi = status.toUi()
+    val canTapToReconnect = status == ConnectionStatus.Disconnected ||
+        status is ConnectionStatus.AuthError ||
+        status is ConnectionStatus.Error
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.testTag("collapsed-sidebar-rail")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IconButton(
+                onClick = onExpandClick,
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("toggle-sidebar-button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Expand sidebar",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(statusUi.dotColor)
+                    .clickable(
+                        enabled = canTapToReconnect,
+                        role = Role.Button,
+                        onClickLabel = "Reconnect to PC Agent",
+                        onClick = onReconnectClick
+                    )
+                    .testTag("connection-status-dot")
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            IconButton(
+                onClick = onOpenSettingsClick,
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("open-settings-button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Settings",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Surface(
+                onClick = onFullResetClick,
+                enabled = canFullReset,
+                color = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .size(38.dp)
+                    .testTag("full-reset-button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.PowerSettingsNew,
+                        contentDescription = "CHIUDI TUTTO",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LeftControlColumn(
     status: ConnectionStatus,
     activeModeLabel: String,
     modes: List<DeckModeSummary>,
     transitioningModeId: String?,
     canFullReset: Boolean,
+    onCollapseClick: () -> Unit,
     onReconnectClick: () -> Unit,
     onOpenSettingsClick: () -> Unit,
     onSelectMode: (String) -> Unit,
@@ -272,6 +388,7 @@ private fun LeftControlColumn(
             MinimalDeckHeader(
                 status = status,
                 activeModeLabel = activeModeLabel,
+                onCollapseClick = onCollapseClick,
                 onReconnectClick = onReconnectClick,
                 onOpenSettingsClick = onOpenSettingsClick
             )
@@ -355,6 +472,7 @@ private fun LeftControlColumn(
 private fun MinimalDeckHeader(
     status: ConnectionStatus,
     activeModeLabel: String,
+    onCollapseClick: () -> Unit,
     onReconnectClick: () -> Unit,
     onOpenSettingsClick: () -> Unit
 ) {
@@ -366,7 +484,7 @@ private fun MinimalDeckHeader(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(
             modifier = Modifier
@@ -397,12 +515,26 @@ private fun MinimalDeckHeader(
         IconButton(
             onClick = onOpenSettingsClick,
             modifier = Modifier
-                .size(32.dp)
+                .size(30.dp)
                 .testTag("open-settings-button")
         ) {
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = "Settings",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onCollapseClick,
+            modifier = Modifier
+                .size(30.dp)
+                .testTag("toggle-sidebar-button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.ChevronLeft,
+                contentDescription = "Collapse sidebar",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
@@ -413,6 +545,7 @@ private fun MinimalDeckHeader(
 @Composable
 private fun DeckButtonGrid(
     buttons: List<DeckButton>,
+    columns: Int,
     onButtonClick: (DeckButton) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -427,8 +560,8 @@ private fun DeckButtonGrid(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                for (colIndex in 0 until GRID_COLUMNS) {
-                    val itemIndex = rowIndex * GRID_COLUMNS + colIndex
+                for (colIndex in 0 until columns) {
+                    val itemIndex = rowIndex * columns + colIndex
                     val button = buttons.getOrNull(itemIndex)
                     if (button != null) {
                         DeckButtonTile(

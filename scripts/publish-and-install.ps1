@@ -62,7 +62,7 @@ $healthy = $false
 for ($i = 0; $i -lt 10; $i++) {
     Start-Sleep -Milliseconds 500
     try {
-        $resp = Invoke-WebRequest -Uri 'http://localhost:5284/health' -UseBasicParsing -TimeoutSec 2
+        $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:5284/health' -UseBasicParsing -TimeoutSec 2
         if ($resp.StatusCode -eq 200) {
             $healthy = $true
             break

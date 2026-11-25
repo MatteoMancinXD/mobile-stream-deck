@@ -497,6 +497,68 @@ class DeckAndSettingsScreenTest {
         assertEquals(VolumeControlStyle.BUTTONS, selectedStyle)
     }
 
+    @Test
+    fun deckScreen_collapsibleSidebar_collapsesExpandsGridAndKeepsControlsAccessible() {
+        var settingsOpened = false
+        val buttons16 = (1..16).map { idx ->
+            DeckButton(
+                id = "btn-$idx",
+                label = "Action $idx",
+                icon = "bolt",
+                command = CommandRequest("Clean"),
+                order = idx
+            )
+        }
+        val uiState = DeckUiState(
+            settings = AgentSettings(
+                host = "10.0.2.2",
+                port = 5284,
+                pairingToken = "tok",
+                volumeControlStyle = VolumeControlStyle.BUTTONS
+            ),
+            connectionStatus = ConnectionStatus.Connected,
+            deckState = DeckState(
+                activeModeId = "dev",
+                availableModes = listOf(
+                    DeckModeSummary("idle", "Idle", "home", isActive = false),
+                    DeckModeSummary("dev", "DEV", "code", isActive = true)
+                ),
+                buttons = buttons16
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = uiState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = { settingsOpened = true }
+                )
+            }
+        }
+
+        // Expanded sidebar: 5x3 = 15 tiles, 16th button not yet shown
+        composeRule.onNodeWithTag("mode-chip-dev").assertIsDisplayed()
+        composeRule.onNodeWithTag("deck-tile-btn-16").assertDoesNotExist()
+
+        // Collapse sidebar -> 6x3 = 18 tiles, 16th button becomes visible, Settings & dot stay accessible
+        composeRule.onNodeWithTag("toggle-sidebar-button").performClick()
+        composeRule.onNodeWithTag("collapsed-sidebar-rail").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode-chip-dev").assertDoesNotExist()
+        composeRule.onNodeWithTag("connection-status-dot").assertIsDisplayed()
+        composeRule.onNodeWithTag("full-reset-button").assertIsDisplayed()
+        composeRule.onNodeWithTag("deck-tile-btn-16").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("open-settings-button").performClick()
+        assertEquals(true, settingsOpened)
+
+        // Expand sidebar again
+        composeRule.onNodeWithTag("toggle-sidebar-button").performClick()
+        composeRule.onNodeWithTag("collapsed-sidebar-rail").assertDoesNotExist()
+        composeRule.onNodeWithTag("mode-chip-dev").assertIsDisplayed()
+    }
+
     private fun setConnectedDeckContent(onFullResetConfirm: () -> Unit) {
         composeRule.setContent {
             MobileStreamDeckTheme {
