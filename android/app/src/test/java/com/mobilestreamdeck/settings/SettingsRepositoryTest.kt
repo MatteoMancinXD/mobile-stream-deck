@@ -16,16 +16,18 @@ class SettingsRepositoryTest {
         assertEquals(AgentSettings.EMULATOR_HOST, loaded.host)
         assertEquals(AgentSettings.DEFAULT_PORT, loaded.port)
         assertEquals("", loaded.pairingToken)
+        assertEquals(VolumeControlStyle.VERTICAL_SLIDER, loaded.volumeControlStyle)
     }
 
     @Test
-    fun `persists and reloads host port and pairing token`() {
+    fun `persists and reloads host port pairing token and volumeControlStyle`() {
         val prefs = InMemorySharedPreferences()
         val repository = SharedPreferencesSettingsRepository(prefs)
         val expected = AgentSettings(
             host = "192.168.1.42",
             port = 5284,
-            pairingToken = "secret-token-123"
+            pairingToken = "secret-token-123",
+            volumeControlStyle = VolumeControlStyle.BUTTONS
         )
 
         repository.save(expected)

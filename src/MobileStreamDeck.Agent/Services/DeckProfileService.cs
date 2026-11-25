@@ -27,7 +27,8 @@ public sealed class DeckProfileService(
     IProcessLauncher? processLauncher = null,
     IWindowProcessService? windowProcesses = null,
     ILogger<DeckProfileService>? logger = null,
-    Func<string, bool>? fileExists = null)
+    Func<string, bool>? fileExists = null,
+    IAudioVolumeService? audioVolume = null)
 {
     private readonly Func<string, bool> _fileExists = fileExists ?? File.Exists;
     private static readonly DeckModeSummary IdleSummary =
@@ -352,6 +353,7 @@ public sealed class DeckProfileService(
     private DeckState BuildStateLocked()
     {
         var activeAudio = SafeGetActiveAudioDevice();
+        var masterVolume = SafeGetMasterVolume();
         var switchAudioIcon = AudioOutputService.IsMatchingDevice(activeAudio, configuration.Current.GamingAudioDevice)
             ? "headphones"
             : "speaker";
@@ -374,7 +376,9 @@ public sealed class DeckProfileService(
             modes,
             buttons.OrderBy(b => b.Order).ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase).ToList(),
             DateTimeOffset.UtcNow,
-            activeAudio);
+            activeAudio,
+            masterVolume?.VolumePercent,
+            masterVolume?.IsMuted ?? false);
     }
 
     private AudioDeviceInfo? SafeGetActiveAudioDevice()
@@ -382,6 +386,18 @@ public sealed class DeckProfileService(
         try
         {
             return audioDevices?.GetDefaultPlaybackDevice();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private AudioVolumeState? SafeGetMasterVolume()
+    {
+        try
+        {
+            return audioVolume?.GetMasterVolume();
         }
         catch
         {

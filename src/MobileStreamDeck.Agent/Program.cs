@@ -41,9 +41,12 @@ builder.Services.AddSingleton<IInputSender, WindowsInputSender>();
 builder.Services.AddSingleton<ISystemActions, WindowsSystemActions>();
 builder.Services.AddSingleton<IProcessLauncher, DefaultProcessLauncher>();
 builder.Services.AddSingleton<IWindowProcessService, WindowsWindowProcessService>();
-builder.Services.AddSingleton<IAudioDeviceService, WindowsAudioDeviceService>();
+builder.Services.AddSingleton<WindowsAudioDeviceService>();
+builder.Services.AddSingleton<IAudioDeviceService>(sp => sp.GetRequiredService<WindowsAudioDeviceService>());
+builder.Services.AddSingleton<IAudioVolumeService>(sp => sp.GetRequiredService<WindowsAudioDeviceService>());
 
 builder.Services.AddSingleton<ICommandHandler, MediaVolumeCommandHandler>();
+builder.Services.AddSingleton<ICommandHandler, SetVolumeCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, KeyComboCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, LaunchAppCommandHandler>();
 builder.Services.AddSingleton<ICommandHandler, SystemCommandHandler>();

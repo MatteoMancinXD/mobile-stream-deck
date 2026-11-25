@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobilestreamdeck.settings.AgentSettings
 import com.mobilestreamdeck.settings.SettingsRepository
+import com.mobilestreamdeck.settings.VolumeControlStyle
 import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
@@ -14,6 +15,8 @@ import com.mobilestreamdeck.transport.DeckModeSummary
 import com.mobilestreamdeck.transport.DeckState
 import com.mobilestreamdeck.transport.DeckTransport
 import com.mobilestreamdeck.transport.LauncherPreset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +62,8 @@ data class DeckUiState(
     val recentActivity: List<RecentActivityItem> = emptyList(),
     val deckConfiguration: DeckConfiguration? = null,
     val selectedLauncherId: String = "",
-    val isSavingConfiguration: Boolean = false
+    val isSavingConfiguration: Boolean = false,
+    val pendingVolumePercent: Int? = null
 ) {
     val activeMode: DeckModeSummary?
         get() = deckState?.availableModes?.firstOrNull {
@@ -68,6 +72,9 @@ data class DeckUiState(
 
     val launcherPresets: List<LauncherPreset>
         get() = deckConfiguration?.launcherPresets.orEmpty()
+
+    val effectiveVolumePercent: Int
+        get() = (pendingVolumePercent ?: deckState?.volumePercent ?: 50).coerceIn(0, 100)
 }
 
 class DeckViewModel(
@@ -84,6 +91,7 @@ class DeckViewModel(
         )
     )
     val uiState: StateFlow<DeckUiState> = _uiState.asStateFlow()
+    private var volumeDebounceJob: Job? = null
 
     init {
         deckTransport.connectionStatus
@@ -98,7 +106,14 @@ class DeckViewModel(
             .launchIn(viewModelScope)
 
         deckTransport.deckState
-            .onEach { state -> _uiState.update { it.copy(deckState = state) } }
+            .onEach { state ->
+                _uiState.update {
+                    it.copy(
+                        deckState = state,
+                        pendingVolumePercent = if (volumeDebounceJob?.isActive == true) it.pendingVolumePercent else null
+                    )
+                }
+            }
             .launchIn(viewModelScope)
     }
 
@@ -124,6 +139,41 @@ class DeckViewModel(
         _uiState.update { state ->
             state.copy(settings = state.settings.copy(pairingToken = token))
         }
+    }
+
+    fun setVolumeControlStyle(style: VolumeControlStyle) {
+        var updatedSettings: AgentSettings? = null
+        _uiState.update { state ->
+            val next = state.settings.copy(volumeControlStyle = style)
+            updatedSettings = next
+            state.copy(settings = next)
+        }
+        updatedSettings?.let(settingsRepository::save)
+    }
+
+    fun setVolumeSliderLevel(level: Int) {
+        val clamped = level.coerceIn(0, 100)
+        _uiState.update { it.copy(pendingVolumePercent = clamped) }
+        volumeDebounceJob?.cancel()
+        volumeDebounceJob = viewModelScope.launch {
+            delay(VOLUME_DEBOUNCE_MS)
+            dispatchCommand(
+                title = "Volume $clamped%",
+                request = CommandRequest(
+                    action = CommandActions.SET_VOLUME,
+                    parameters = mapOf("level" to clamped.toString())
+                )
+            ) { state, _ ->
+                state.copy(pendingVolumePercent = null)
+            }
+        }
+    }
+
+    fun toggleMute() {
+        dispatchCommand(
+            title = "Mute",
+            request = CommandRequest(action = CommandActions.VOLUME_MUTE)
+        )
     }
 
     fun applyEmulatorPreset() {
@@ -428,6 +478,7 @@ class DeckViewModel(
 
     private companion object {
         const val MAX_RECENT_ACTIVITY = 10
+        const val VOLUME_DEBOUNCE_MS = 80L
         val ACTIVITY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }

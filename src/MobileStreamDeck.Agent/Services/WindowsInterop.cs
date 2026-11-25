@@ -64,6 +64,21 @@ public interface IAudioDeviceService
     bool TrySetDefaultPlaybackDevice(string deviceId, out string? errorMessage);
 }
 
+/// <summary>
+/// Snapshot of the Windows default playback endpoint's master volume and mute state.
+/// </summary>
+public sealed record AudioVolumeState(int VolumePercent, bool IsMuted);
+
+/// <summary>
+/// Abstraction over reading and setting the Windows default playback master volume and mute state.
+/// </summary>
+public interface IAudioVolumeService
+{
+    AudioVolumeState? GetMasterVolume();
+    bool TrySetMasterVolume(int levelPercent, out string? errorMessage);
+    bool TryToggleMute(out AudioVolumeState? updatedVolume, out string? errorMessage);
+}
+
 public sealed record SystemStatsSnapshot(
     string MachineName,
     double WorkingSetMb,

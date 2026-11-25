@@ -11,6 +11,10 @@ object CommandActions {
     const val SLEEP_PC = "SleepPc"
     const val RESTART_PC = "RestartPc"
     const val SHUTDOWN_PC = "ShutdownPc"
+    const val VOLUME_UP = "VolumeUp"
+    const val VOLUME_DOWN = "VolumeDown"
+    const val VOLUME_MUTE = "VolumeMute"
+    const val SET_VOLUME = "SetVolume"
 }
 
 /**
@@ -22,7 +26,9 @@ data class DeckState(
     val availableModes: List<DeckModeSummary> = emptyList(),
     val buttons: List<DeckButton> = emptyList(),
     val updatedAt: String = "",
-    val activeAudioDevice: AudioDeviceInfo? = null
+    val activeAudioDevice: AudioDeviceInfo? = null,
+    val volumePercent: Int? = null,
+    val isMuted: Boolean = false
 ) {
     fun withActiveMode(modeId: String): DeckState = copy(
         activeModeId = modeId,

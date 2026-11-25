@@ -3,8 +3,11 @@ package com.mobilestreamdeck.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -69,14 +72,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mobilestreamdeck.settings.AgentSettings
+import com.mobilestreamdeck.settings.VolumeControlStyle
 import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
@@ -103,6 +111,8 @@ fun DeckScreen(
     onOpenSettingsClick: () -> Unit,
     onSelectMode: (String) -> Unit = {},
     onQuickActionClick: (DeckButton) -> Unit = {},
+    onVolumeSliderChange: (Int) -> Unit = {},
+    onVolumeMuteToggle: () -> Unit = {},
     onFullResetConfirm: () -> Unit = {},
     onDismissFeedback: () -> Unit = {},
     onDismissSystemStats: () -> Unit = {},
@@ -161,24 +171,47 @@ fun DeckScreen(
                     modifier = Modifier.weight(1f)
                 )
             } else {
+                val useVerticalSlider = uiState.settings.volumeControlStyle == VolumeControlStyle.VERTICAL_SLIDER
                 val gridButtons = state.buttons
-                    .filterNot { it.command.action.equals(CommandActions.FULL_RESET, ignoreCase = true) }
+                    .filterNot { button ->
+                        button.command.action.equals(CommandActions.FULL_RESET, ignoreCase = true) ||
+                            (useVerticalSlider && isVolumeStepAction(button.command.action))
+                    }
                     .sortedBy { it.order }
                     .take(MAX_GRID_BUTTONS)
 
-                DeckButtonGrid(
-                    buttons = gridButtons,
-                    onButtonClick = { button ->
-                        if (requiresOneStepConfirmation(button.command.action)) {
-                            pendingPowerAction = button
-                        } else {
-                            onQuickActionClick(button)
-                        }
-                    },
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                )
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DeckButtonGrid(
+                        buttons = gridButtons,
+                        onButtonClick = { button ->
+                            if (requiresOneStepConfirmation(button.command.action)) {
+                                pendingPowerAction = button
+                            } else {
+                                onQuickActionClick(button)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+
+                    if (useVerticalSlider) {
+                        VerticalVolumeSliderPanel(
+                            volumePercent = uiState.effectiveVolumePercent,
+                            isMuted = state.isMuted,
+                            onVolumeChange = onVolumeSliderChange,
+                            onMuteToggle = onVolumeMuteToggle,
+                            modifier = Modifier
+                                .width(68.dp)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
             }
         }
     }
@@ -417,6 +450,125 @@ private fun DeckButtonGrid(
         }
     }
 }
+
+@Composable
+private fun VerticalVolumeSliderPanel(
+    volumePercent: Int,
+    isMuted: Boolean,
+    onVolumeChange: (Int) -> Unit,
+    onMuteToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clampedPercent = volumePercent.coerceIn(0, 100)
+    val fraction = clampedPercent / 100f
+    val activeColor = if (isMuted) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.testTag("volume-slider-panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 10.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = if (isMuted) "MUTED" else "${clampedPercent}%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.testTag("volume-percent-label")
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .semantics {
+                        progressBarRangeInfo = ProgressBarRangeInfo(
+                            current = clampedPercent.toFloat(),
+                            range = 0f..100f
+                        )
+                    }
+                    .testTag("volume-slider-control")
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            onVolumeChange(offsetToVolumePercent(offset.y, size.height))
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { change, _ ->
+                            change.consume()
+                            onVolumeChange(offsetToVolumePercent(change.position.y, size.height))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val trackHeight = maxHeight
+                val fillHeight = trackHeight * fraction
+
+                Box(
+                    modifier = Modifier
+                        .width(14.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(fillHeight)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(activeColor)
+                    )
+                }
+
+                val thumbSize = 22.dp
+                val thumbOffsetFromBottom = ((trackHeight - thumbSize) * fraction).coerceAtLeast(0.dp)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = thumbOffsetFromBottom)
+                        .size(thumbSize)
+                        .clip(CircleShape)
+                        .background(activeColor)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                )
+            }
+
+            IconButton(
+                onClick = onMuteToggle,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("volume-mute-toggle")
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = if (isMuted) "Unmute volume" else "Mute volume",
+                    tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+private fun offsetToVolumePercent(offsetY: Float, heightPx: Int): Int =
+    ((1f - (offsetY / heightPx.coerceAtLeast(1))) * 100f)
+        .toInt()
+        .coerceIn(0, 100)
+
+private fun isVolumeStepAction(action: String): Boolean =
+    action.equals(CommandActions.VOLUME_DOWN, ignoreCase = true) ||
+        action.equals(CommandActions.VOLUME_UP, ignoreCase = true)
 
 @Composable
 private fun DeckButtonTile(

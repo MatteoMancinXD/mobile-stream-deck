@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mobilestreamdeck.settings.AgentSettings
+import com.mobilestreamdeck.settings.VolumeControlStyle
 import com.mobilestreamdeck.transport.ConnectionStatus
 import com.mobilestreamdeck.transport.DeckConfiguration
 import com.mobilestreamdeck.transport.LauncherPreset
@@ -56,6 +57,7 @@ fun SettingsScreen(
     onPairingTokenChange: (String) -> Unit,
     onEmulatorPresetClick: () -> Unit,
     onSaveAndConnectClick: () -> Unit,
+    onSelectVolumeControlStyle: (VolumeControlStyle) -> Unit = {},
     onSelectLauncherPreset: (String) -> Unit = {},
     onSaveLauncherPresetClick: () -> Unit = {},
     onBackClick: () -> Unit = {},
@@ -152,6 +154,76 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Save & Connect")
+        }
+
+        HorizontalDivider()
+
+        Text(
+            text = "Volume Control Style",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Choose between the vertical volume slider on the Deck or classic Volume - / Volume + grid buttons.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VolumeControlStyle.entries.forEach { style ->
+                val isSelected = uiState.settings.volumeControlStyle == style
+                val subtitle = when (style) {
+                    VolumeControlStyle.VERTICAL_SLIDER -> "Show vertical slider alongside the grid and hide Volume -/+ tiles"
+                    VolumeControlStyle.BUTTONS -> "Hide vertical slider and show Volume -/+ tiles in the grid"
+                }
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = isSelected,
+                            onClick = { onSelectVolumeControlStyle(style) },
+                            role = Role.RadioButton
+                        )
+                        .testTag("volume-style-${style.storageValue}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = null
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         HorizontalDivider()

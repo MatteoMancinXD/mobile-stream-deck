@@ -5,14 +5,16 @@ using MobileStreamDeck.Contracts;
 namespace MobileStreamDeck.Agent.Services;
 
 /// <summary>
-/// Native .NET Windows CoreAudio (<c>IMMDeviceEnumerator</c> + <c>IPolicyConfig</c>) implementation
-/// for listing playback devices, reading the default playback device, and switching the default output.
+/// Native .NET Windows CoreAudio (<c>IMMDeviceEnumerator</c> + <c>IPolicyConfig</c> + <c>IAudioEndpointVolume</c>) implementation
+/// for listing playback devices, reading/switching the default playback device, and reading/setting master volume.
 /// </summary>
-public sealed class WindowsAudioDeviceService : IAudioDeviceService
+public sealed class WindowsAudioDeviceService : IAudioDeviceService, IAudioVolumeService
 {
     private const uint DeviceStateActive = 0x00000001;
+    private const uint ClsCtxAll = 23;
     private const int StgmRead = 0x00000000;
     private const ushort VtLpwstr = 31;
+    private static readonly Guid IidAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
 
     private static readonly PropertyKey PkeyDeviceFriendlyName = new(
         new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
@@ -146,6 +148,120 @@ public sealed class WindowsAudioDeviceService : IAudioDeviceService
         finally
         {
             ReleaseCom(policyConfig);
+        }
+    }
+
+    public AudioVolumeState? GetMasterVolume()
+    {
+        AudioVolumeState? snapshot = null;
+        TryWithEndpointVolume(
+            endpointVolume =>
+            {
+                if (endpointVolume.GetMasterVolumeLevelScalar(out var scalar) != 0)
+                {
+                    return (false, null);
+                }
+
+                var muted = endpointVolume.GetMute(out var isMuted) == 0 && isMuted;
+                var percent = Math.Clamp((int)Math.Round(scalar * 100f), 0, 100);
+                snapshot = new AudioVolumeState(percent, muted);
+                return (true, null);
+            },
+            out _);
+
+        return snapshot;
+    }
+
+    public bool TrySetMasterVolume(int levelPercent, out string? errorMessage)
+    {
+        var clamped = Math.Clamp(levelPercent, 0, 100);
+        return TryWithEndpointVolume(
+            endpointVolume =>
+            {
+                var setHr = endpointVolume.SetMasterVolumeLevelScalar(clamped / 100f, nint.Zero);
+                return setHr == 0
+                    ? (true, null)
+                    : (false, $"IAudioEndpointVolume.SetMasterVolumeLevelScalar failed (HRESULT 0x{setHr:X8}).");
+            },
+            out errorMessage);
+    }
+
+    public bool TryToggleMute(out AudioVolumeState? updatedVolume, out string? errorMessage)
+    {
+        AudioVolumeState? snapshot = null;
+        var ok = TryWithEndpointVolume(
+            endpointVolume =>
+            {
+                var currentlyMuted = endpointVolume.GetMute(out var isMuted) == 0 && isMuted;
+                var nextMuted = !currentlyMuted;
+                var muteHr = endpointVolume.SetMute(nextMuted, nint.Zero);
+                if (muteHr != 0)
+                {
+                    return (false, $"IAudioEndpointVolume.SetMute failed (HRESULT 0x{muteHr:X8}).");
+                }
+
+                var percent = endpointVolume.GetMasterVolumeLevelScalar(out var scalar) == 0
+                    ? Math.Clamp((int)Math.Round(scalar * 100f), 0, 100)
+                    : 0;
+                snapshot = new AudioVolumeState(percent, nextMuted);
+                return (true, null);
+            },
+            out errorMessage);
+
+        updatedVolume = snapshot;
+        return ok;
+    }
+
+    private bool TryWithEndpointVolume(
+        Func<IAudioEndpointVolume, (bool Success, string? ErrorMessage)> action,
+        out string? errorMessage)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            errorMessage = "Windows CoreAudio is only supported on Windows.";
+            return false;
+        }
+
+        IMMDeviceEnumerator? enumerator = null;
+        IMMDevice? device = null;
+        nint endpointPtr = nint.Zero;
+        IAudioEndpointVolume? endpointVolume = null;
+        try
+        {
+            enumerator = CreateDeviceEnumerator();
+            if (enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out device) != 0 || device is null)
+            {
+                errorMessage = "No default Windows audio playback device found.";
+                return false;
+            }
+
+            var iid = IidAudioEndpointVolume;
+            var activateHr = device.Activate(ref iid, ClsCtxAll, nint.Zero, out endpointPtr);
+            if (activateHr != 0 || endpointPtr == nint.Zero)
+            {
+                errorMessage = $"IMMDevice.Activate(IAudioEndpointVolume) failed (HRESULT 0x{activateHr:X8}).";
+                return false;
+            }
+
+            endpointVolume = (IAudioEndpointVolume)Marshal.GetObjectForIUnknown(endpointPtr);
+            var (success, actionError) = action(endpointVolume);
+            errorMessage = actionError;
+            return success;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            ReleaseCom(endpointVolume);
+            if (endpointPtr != nint.Zero)
+            {
+                Marshal.Release(endpointPtr);
+            }
+            ReleaseCom(device);
+            ReleaseCom(enumerator);
         }
     }
 
@@ -381,5 +497,48 @@ public sealed class WindowsAudioDeviceService : IAudioDeviceService
 
         [PreserveSig]
         int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string pszDeviceName, int bVisible);
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolume
+    {
+        [PreserveSig]
+        int RegisterControlChangeNotify(nint pNotify);
+
+        [PreserveSig]
+        int UnregisterControlChangeNotify(nint pNotify);
+
+        [PreserveSig]
+        int GetChannelCount(out uint pnChannelCount);
+
+        [PreserveSig]
+        int SetMasterVolumeLevel(float fLevelDB, nint pguidEventContext);
+
+        [PreserveSig]
+        int SetMasterVolumeLevelScalar(float fLevel, nint pguidEventContext);
+
+        [PreserveSig]
+        int GetMasterVolumeLevel(out float pfLevelDB);
+
+        [PreserveSig]
+        int GetMasterVolumeLevelScalar(out float pfLevel);
+
+        [PreserveSig]
+        int SetChannelVolumeLevel(uint nChannel, float fLevelDB, nint pguidEventContext);
+
+        [PreserveSig]
+        int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, nint pguidEventContext);
+
+        [PreserveSig]
+        int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+
+        [PreserveSig]
+        int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+
+        [PreserveSig]
+        int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, nint pguidEventContext);
+
+        [PreserveSig]
+        int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
     }
 }

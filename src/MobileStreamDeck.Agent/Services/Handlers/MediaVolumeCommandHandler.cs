@@ -2,7 +2,10 @@ using MobileStreamDeck.Contracts;
 
 namespace MobileStreamDeck.Agent.Services.Handlers;
 
-public sealed class MediaVolumeCommandHandler(IInputSender inputSender) : ICommandHandler
+public sealed class MediaVolumeCommandHandler(
+    IInputSender inputSender,
+    DeckProfileService? profileService = null,
+    IAudioVolumeService? audioVolume = null) : ICommandHandler
 {
     private static readonly Dictionary<ActionType, (ushort VirtualKey, string Label)> KeyMap = new()
     {
@@ -16,10 +19,46 @@ public sealed class MediaVolumeCommandHandler(IInputSender inputSender) : IComma
 
     public IReadOnlyCollection<ActionType> SupportedActions => KeyMap.Keys;
 
-    public Task<CommandResult> HandleAsync(CommandRequest request, string commandId, CancellationToken cancellationToken)
+    public async Task<CommandResult> HandleAsync(CommandRequest request, string commandId, CancellationToken cancellationToken)
     {
+        if (request.Action == ActionType.VolumeMute && audioVolume is not null)
+        {
+            if (!audioVolume.TryToggleMute(out var updatedVolume, out var errorMessage))
+            {
+                return CommandResult.Fail(
+                    commandId,
+                    request.Action,
+                    "MUTE_TOGGLE_FAILED",
+                    errorMessage ?? "Failed to toggle mute state.");
+            }
+
+            if (profileService is not null)
+            {
+                await profileService.NotifyStateChangedAsync(cancellationToken);
+            }
+
+            var isMuted = updatedVolume?.IsMuted ?? false;
+            var data = new Dictionary<string, object?>
+            {
+                ["volumePercent"] = updatedVolume?.VolumePercent,
+                ["isMuted"] = isMuted
+            };
+            return CommandResult.Ok(
+                commandId,
+                request.Action,
+                isMuted ? "Volume muted." : "Volume unmuted.",
+                data);
+        }
+
         var (vk, label) = KeyMap[request.Action];
         inputSender.SendKeyTap(vk);
-        return Task.FromResult(CommandResult.Ok(commandId, request.Action, label));
+
+        if (profileService is not null &&
+            request.Action is ActionType.VolumeMute or ActionType.VolumeDown or ActionType.VolumeUp)
+        {
+            await profileService.NotifyStateChangedAsync(cancellationToken);
+        }
+
+        return CommandResult.Ok(commandId, request.Action, label);
     }
 }

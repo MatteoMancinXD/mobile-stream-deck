@@ -2,7 +2,9 @@ package com.mobilestreamdeck.ui
 
 import com.mobilestreamdeck.settings.AgentSettings
 import com.mobilestreamdeck.settings.SettingsRepository
+import com.mobilestreamdeck.settings.VolumeControlStyle
 import com.mobilestreamdeck.transport.AudioDeviceInfo
+import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.CommandResult
 import com.mobilestreamdeck.transport.ConnectionStatus
@@ -585,6 +587,63 @@ class DeckViewModelTest {
         assertEquals("Connection lost", ui.commandFeedback?.message)
         assertEquals(1, ui.recentActivity.size)
         assertTrue(ui.recentActivity.first().isError)
+    }
+
+    @Test
+    fun `setVolumeControlStyle updates state and persists preference`() = runTest(testDispatcher) {
+        val repo = FakeSettingsRepository(AgentSettings())
+        val viewModel = DeckViewModel(repo, FakeDeckTransport())
+
+        assertEquals(VolumeControlStyle.VERTICAL_SLIDER, viewModel.uiState.value.settings.volumeControlStyle)
+
+        viewModel.setVolumeControlStyle(VolumeControlStyle.BUTTONS)
+
+        assertEquals(VolumeControlStyle.BUTTONS, viewModel.uiState.value.settings.volumeControlStyle)
+        assertEquals(VolumeControlStyle.BUTTONS, repo.load().volumeControlStyle)
+    }
+
+    @Test
+    fun `setVolumeSliderLevel debounces rapid updates and dispatches clamped SetVolume`() = runTest(testDispatcher) {
+        val sentCommands = mutableListOf<CommandRequest>()
+        val transport = FakeDeckTransport(
+            onExecuteCommand = { request ->
+                sentCommands.add(request)
+                CommandResult(commandId = "cmd-vol", action = request.action, success = true, message = "OK")
+            }
+        )
+        val viewModel = DeckViewModel(FakeSettingsRepository(AgentSettings()), transport)
+
+        viewModel.setVolumeSliderLevel(25)
+        viewModel.setVolumeSliderLevel(48)
+        viewModel.setVolumeSliderLevel(110)
+
+        // Debounce has not elapsed yet; optimistic UI reflects clamped level.
+        assertEquals(100, viewModel.uiState.value.effectiveVolumePercent)
+        assertTrue(sentCommands.isEmpty())
+
+        advanceUntilIdle()
+
+        assertEquals(1, sentCommands.size)
+        assertEquals(CommandActions.SET_VOLUME, sentCommands.single().action)
+        assertEquals("100", sentCommands.single().parameters?.get("level"))
+    }
+
+    @Test
+    fun `toggleMute dispatches VolumeMute command`() = runTest(testDispatcher) {
+        val sentCommands = mutableListOf<CommandRequest>()
+        val transport = FakeDeckTransport(
+            onExecuteCommand = { request ->
+                sentCommands.add(request)
+                CommandResult(commandId = "cmd-mute", action = request.action, success = true, message = "Muted")
+            }
+        )
+        val viewModel = DeckViewModel(FakeSettingsRepository(AgentSettings()), transport)
+
+        viewModel.toggleMute()
+        advanceUntilIdle()
+
+        assertEquals(1, sentCommands.size)
+        assertEquals(CommandActions.VOLUME_MUTE, sentCommands.single().action)
     }
 }
 

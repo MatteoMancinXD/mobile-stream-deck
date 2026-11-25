@@ -711,6 +711,36 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal(DeckModeIds.Dev, broadcasted[0].ActiveModeId);
     }
 
+    [Fact]
+    public async Task SetVolume_UpdatesMasterVolumeAndDeckState()
+    {
+        SeedConfiguration(Token);
+        var volumeService = new FakeAudioVolumeService(initialVolume: 35, initialMuted: false);
+        using var agent = StartAgent(configureServices: services =>
+            services.AddSingleton<IAudioVolumeService>(volumeService));
+        using var client = AuthorizedClient(agent);
+
+        var initial = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.NotNull(initial);
+        Assert.Equal(35, initial!.VolumePercent);
+        Assert.False(initial.IsMuted);
+
+        var response = await client.PostAsJsonAsync(
+            "/api/commands",
+            new CommandRequest(ActionType.SetVolume, new Dictionary<string, string> { ["level"] = "80" }));
+        response.EnsureSuccessStatusCode();
+
+        var result = await response.Content.ReadFromJsonAsync<CommandResult>();
+        Assert.NotNull(result);
+        Assert.True(result!.Success);
+        Assert.Equal(80, volumeService.CurrentVolumePercent);
+
+        var updated = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
+        Assert.NotNull(updated);
+        Assert.Equal(80, updated!.VolumePercent);
+        Assert.False(updated.IsMuted);
+    }
+
     private static string ResolveExpectedAntigravityIdeTarget()
     {
         var localAntigravityIde = Path.Combine(
@@ -906,6 +936,29 @@ public sealed class PcAgentHttpTests : IDisposable
             }
 
             _defaultId = deviceId;
+            errorMessage = null;
+            return true;
+        }
+    }
+
+    private sealed class FakeAudioVolumeService(int initialVolume, bool initialMuted) : IAudioVolumeService
+    {
+        public int CurrentVolumePercent { get; private set; } = initialVolume;
+        public bool CurrentMuted { get; private set; } = initialMuted;
+
+        public AudioVolumeState? GetMasterVolume() => new(CurrentVolumePercent, CurrentMuted);
+
+        public bool TrySetMasterVolume(int levelPercent, out string? errorMessage)
+        {
+            CurrentVolumePercent = levelPercent;
+            errorMessage = null;
+            return true;
+        }
+
+        public bool TryToggleMute(out AudioVolumeState? updatedVolume, out string? errorMessage)
+        {
+            CurrentMuted = !CurrentMuted;
+            updatedVolume = new AudioVolumeState(CurrentVolumePercent, CurrentMuted);
             errorMessage = null;
             return true;
         }

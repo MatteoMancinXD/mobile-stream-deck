@@ -39,7 +39,9 @@ public sealed record DeckState(
     IReadOnlyList<DeckModeSummary> AvailableModes,
     IReadOnlyList<DeckButton> Buttons,
     DateTimeOffset UpdatedAt,
-    AudioDeviceInfo? ActiveAudioDevice = null);
+    AudioDeviceInfo? ActiveAudioDevice = null,
+    int? VolumePercent = null,
+    bool IsMuted = false);
 
 /// <summary>
 /// Request to make <paramref name="ModeId"/> the single active Mode (use <see cref="DeckModeIds.Idle"/> to leave all Modes).

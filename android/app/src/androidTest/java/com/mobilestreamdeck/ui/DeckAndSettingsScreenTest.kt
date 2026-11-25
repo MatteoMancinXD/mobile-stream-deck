@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.mobilestreamdeck.settings.AgentSettings
+import com.mobilestreamdeck.settings.VolumeControlStyle
 import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
@@ -52,7 +53,12 @@ class DeckAndSettingsScreenTest {
         )
 
         val uiState = DeckUiState(
-            settings = AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "tok"),
+            settings = AgentSettings(
+                host = "10.0.2.2",
+                port = 5284,
+                pairingToken = "tok",
+                volumeControlStyle = VolumeControlStyle.BUTTONS
+            ),
             connectionStatus = ConnectionStatus.Disconnected,
             transitioningModeId = "dev",
             commandFeedback = CommandFeedback(
@@ -372,6 +378,123 @@ class DeckAndSettingsScreenTest {
 
         composeRule.onNodeWithTag("system-stats-dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("deck-error-notice").assertIsDisplayed()
+    }
+
+    @Test
+    fun deckScreen_verticalSliderMode_showsSliderAndHidesVolumeGridTiles() {
+        var muteToggled = false
+        val uiState = DeckUiState(
+            settings = AgentSettings(
+                host = "10.0.2.2",
+                port = 5284,
+                pairingToken = "tok",
+                volumeControlStyle = VolumeControlStyle.VERTICAL_SLIDER
+            ),
+            connectionStatus = ConnectionStatus.Connected,
+            deckState = DeckState(
+                activeModeId = "idle",
+                availableModes = listOf(DeckModeSummary("idle", "Idle", "home", isActive = true)),
+                buttons = listOf(
+                    DeckButton("vol-down", "Volume -", "volume_down", CommandRequest(CommandActions.VOLUME_DOWN), order = 1),
+                    DeckButton("vol-up", "Volume +", "volume_up", CommandRequest(CommandActions.VOLUME_UP), order = 2),
+                    DeckButton("vol-mute", "Mute", "volume_off", CommandRequest(CommandActions.VOLUME_MUTE), order = 3),
+                    DeckButton("sys-clean", "Clean", "cleaning_services", CommandRequest("Clean"), order = 80)
+                ),
+                volumePercent = 64,
+                isMuted = false
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = uiState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {},
+                    onVolumeMuteToggle = { muteToggled = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("volume-slider-panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("volume-slider-control").assertIsDisplayed()
+        composeRule.onNodeWithTag("volume-percent-label").assertIsDisplayed()
+        composeRule.onNodeWithText("64%").assertIsDisplayed()
+        composeRule.onNodeWithTag("deck-tile-vol-down").assertDoesNotExist()
+        composeRule.onNodeWithTag("deck-tile-vol-up").assertDoesNotExist()
+        composeRule.onNodeWithTag("deck-tile-sys-clean").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("volume-mute-toggle").performClick()
+        assertEquals(true, muteToggled)
+    }
+
+    @Test
+    fun deckScreen_buttonsMode_hidesSliderAndRestoresVolumeGridTiles() {
+        val uiState = DeckUiState(
+            settings = AgentSettings(
+                host = "10.0.2.2",
+                port = 5284,
+                pairingToken = "tok",
+                volumeControlStyle = VolumeControlStyle.BUTTONS
+            ),
+            connectionStatus = ConnectionStatus.Connected,
+            deckState = DeckState(
+                activeModeId = "idle",
+                availableModes = listOf(DeckModeSummary("idle", "Idle", "home", isActive = true)),
+                buttons = listOf(
+                    DeckButton("vol-down", "Volume -", "volume_down", CommandRequest(CommandActions.VOLUME_DOWN), order = 1),
+                    DeckButton("vol-up", "Volume +", "volume_up", CommandRequest(CommandActions.VOLUME_UP), order = 2),
+                    DeckButton("vol-mute", "Mute", "volume_off", CommandRequest(CommandActions.VOLUME_MUTE), order = 3)
+                ),
+                volumePercent = 40
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = uiState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("volume-slider-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("deck-tile-vol-down").assertIsDisplayed()
+        composeRule.onNodeWithTag("deck-tile-vol-up").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_volumeControlStyle_selectsBetweenVerticalSliderAndButtons() {
+        var selectedStyle: VolumeControlStyle? = null
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                SettingsScreen(
+                    uiState = DeckUiState(
+                        settings = AgentSettings(volumeControlStyle = VolumeControlStyle.VERTICAL_SLIDER)
+                    ),
+                    onHostChange = {},
+                    onPortChange = {},
+                    onPairingTokenChange = {},
+                    onEmulatorPresetClick = {},
+                    onSaveAndConnectClick = {},
+                    onSelectVolumeControlStyle = { selectedStyle = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("volume-style-vertical_slider")
+            .performScrollTo()
+            .assertIsSelected()
+        composeRule.onNodeWithTag("volume-style-buttons")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(VolumeControlStyle.BUTTONS, selectedStyle)
     }
 
     private fun setConnectedDeckContent(onFullResetConfirm: () -> Unit) {

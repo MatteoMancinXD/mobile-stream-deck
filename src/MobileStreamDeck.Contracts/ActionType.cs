@@ -32,5 +32,7 @@ public enum ActionType
     /// <summary>Switches the Windows default playback audio device; accepts a <c>target</c> device name or preset (<c>default</c> / <c>gaming</c>).</summary>
     SwitchAudio,
     /// <summary>Gracefully closes all user desktop applications (including Safety Whitelist), restores default audio, runs Clean, and returns to Idle.</summary>
-    FullReset
+    FullReset,
+    /// <summary>Sets the Windows default playback master volume to an absolute percentage (0..100); requires the <c>level</c> parameter.</summary>
+    SetVolume
 }

@@ -82,6 +82,8 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
                 onOpenSettingsClick = { currentScreen = AppScreen.Settings },
                 onSelectMode = viewModel::selectMode,
                 onQuickActionClick = viewModel::executeQuickAction,
+                onVolumeSliderChange = viewModel::setVolumeSliderLevel,
+                onVolumeMuteToggle = viewModel::toggleMute,
                 onFullResetConfirm = viewModel::executeFullReset,
                 onDismissFeedback = viewModel::dismissFeedback,
                 onDismissSystemStats = viewModel::dismissSystemStats
@@ -96,6 +98,7 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
                     viewModel.saveAndConnect()
                     currentScreen = AppScreen.Deck
                 },
+                onSelectVolumeControlStyle = viewModel::setVolumeControlStyle,
                 onSelectLauncherPreset = viewModel::selectLauncherPreset,
                 onSaveLauncherPresetClick = viewModel::saveLauncherPreset,
                 onBackClick = { currentScreen = AppScreen.Deck }
