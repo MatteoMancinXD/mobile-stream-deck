@@ -4,7 +4,29 @@ using MobileStreamDeck.Agent.Services;
 using MobileStreamDeck.Agent.Services.Handlers;
 using MobileStreamDeck.Contracts;
 
-var builder = WebApplication.CreateBuilder(args);
+var isPublishedLayout = File.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html"));
+var builder = isPublishedLayout
+    ? WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        Args = args,
+        ContentRootPath = AppContext.BaseDirectory
+    })
+    : WebApplication.CreateBuilder(args);
+
+var fileLoggingEnabled = !string.Equals(
+    builder.Configuration["Logging:File:Enabled"],
+    "false",
+    StringComparison.OrdinalIgnoreCase);
+
+if (fileLoggingEnabled)
+{
+    var logDirectory = builder.Configuration["Logging:File:Directory"] ??
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MobileStreamDeck",
+            "logs");
+    builder.Logging.AddProvider(new LocalFileLoggerProvider(logDirectory));
+}
 
 builder.Services.AddSignalR();
 builder.Services.AddCors(options =>

@@ -1,4 +1,4 @@
-# 09: Azure Cloud Relay — Deck Configuration Sync via Azure Blob Storage
+# 12: Azure Cloud Relay — Deck Configuration Sync via Azure Blob Storage
 
 **What to build:** Deliver the Phase 3 .NET `Cloud Relay` backend (targeting Azure Container Apps) that stores and synchronizes `Deck Configuration` JSON in Azure Blob Storage, allowing both the `PC Agent` and the Android client to push and pull configuration updates consistently across devices.
 

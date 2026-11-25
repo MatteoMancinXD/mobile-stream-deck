@@ -26,6 +26,10 @@ _Avoid_: Game store, gaming app
 The persisted user preferences governing the Deck, including the selected Gaming launcher, audio device names, Safety Whitelist entries, and Mode definitions.
 _Avoid_: Settings file, app state, preferences blob
 
+**Power Action**:
+One of the four PC power controls exposed on the Deck (`Lock PC`, `Sleep`, `Restart`, `Shutdown`), where non-destructive actions (`Lock PC`, `Sleep`) execute immediately and destructive actions (`Restart`, `Shutdown`) require explicit confirmation.
+_Avoid_: System shutdown, power menu
+
 ### Safety & Maintenance
 
 **Clean**:

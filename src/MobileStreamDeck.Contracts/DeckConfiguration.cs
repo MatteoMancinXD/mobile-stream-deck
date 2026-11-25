@@ -8,9 +8,9 @@ public sealed record DeckConfiguration
 {
     public string PairingToken { get; init; } = string.Empty;
 
-    public string DefaultAudioDevice { get; init; } = "Autoparlanti (Echo dot)";
+    public string DefaultAudioDevice { get; init; } = "Altoparlanti (Echo Dot-7AW)";
 
-    public string GamingAudioDevice { get; init; } = "Cuffie (HyperX Cloud 3)";
+    public string GamingAudioDevice { get; init; } = "Cuffie (HyperX Cloud III)";
 
     public string SelectedGamingLauncherId { get; init; } = "ubisoft";
 

@@ -18,6 +18,12 @@ public enum ActionType
     RunScript,
     KeyCombo,
     LockScreen,
+    /// <summary>Puts the Windows PC to sleep immediately.</summary>
+    SleepPc,
+    /// <summary>Initiates an immediate Windows PC restart.</summary>
+    RestartPc,
+    /// <summary>Initiates an immediate Windows PC shutdown.</summary>
+    ShutdownPc,
     GetSystemStats,
     /// <summary>Activates a single exclusive Mode; requires the <c>modeId</c> parameter.</summary>
     SetMode,

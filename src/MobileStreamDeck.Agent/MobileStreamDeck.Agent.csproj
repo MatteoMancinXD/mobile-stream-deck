@@ -8,6 +8,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType Condition="'$(Configuration)' == 'Release' or '$(PublishNoConsole)' == 'true'">WinExe</OutputType>
   </PropertyGroup>
 
 </Project>

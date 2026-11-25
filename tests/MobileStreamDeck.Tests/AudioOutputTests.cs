@@ -27,18 +27,18 @@ public sealed class AudioOutputTests : IDisposable
     {
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
         ]);
         var dispatcher = CreateDispatcher(audioDevices);
 
         var result = await dispatcher.DispatchAsync(new CommandRequest(
             ActionType.SwitchAudio,
-            new Dictionary<string, string> { ["target"] = "cuffie (hyperx cloud 3)" }));
+            new Dictionary<string, string> { ["target"] = "cuffie (hyperx cloud iii)" }));
 
         Assert.True(result.Success);
         Assert.Equal("dev-2", audioDevices.CurrentDefaultId);
-        Assert.Equal("Cuffie (HyperX Cloud 3)", audioDevices.GetDefaultPlaybackDevice()?.Name);
+        Assert.Equal("Cuffie (HyperX Cloud III)", audioDevices.GetDefaultPlaybackDevice()?.Name);
     }
 
     [Fact]
@@ -53,8 +53,8 @@ public sealed class AudioOutputTests : IDisposable
 
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true),
-            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: false)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
         ]);
         var dispatcher = CreateDispatcher(audioDevices);
 
@@ -78,17 +78,18 @@ public sealed class AudioOutputTests : IDisposable
     {
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true)
         ]);
         var dispatcher = CreateDispatcher(audioDevices);
 
         var result = await dispatcher.DispatchAsync(new CommandRequest(
             ActionType.SwitchAudio,
-            new Dictionary<string, string> { ["target"] = "Cuffie (HyperX Cloud 3)" }));
+            new Dictionary<string, string> { ["target"] = "Cuffie (HyperX Cloud III)" }));
 
         Assert.False(result.Success);
         Assert.Equal("AUDIO_DEVICE_NOT_FOUND", result.ErrorCode);
-        Assert.Contains("HyperX Cloud 3", result.Message);
+        Assert.Contains("HyperX Cloud III", result.Message);
+        Assert.Contains("Altoparlanti (Echo Dot-7AW)", result.Message);
         Assert.Equal("dev-1", audioDevices.CurrentDefaultId);
     }
 
@@ -97,7 +98,7 @@ public sealed class AudioOutputTests : IDisposable
     {
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true)
         ]);
         var dispatcher = CreateDispatcher(audioDevices);
 
@@ -118,7 +119,7 @@ public sealed class AudioOutputTests : IDisposable
 
         var audioDevices = new FakeAudioDeviceService(
         [
-            new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: true)
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true)
         ]);
         var dispatcher = CreateDispatcher(audioDevices);
 

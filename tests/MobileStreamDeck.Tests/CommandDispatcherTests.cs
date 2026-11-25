@@ -78,6 +78,38 @@ public sealed class CommandDispatcherTests
         Assert.Equal("TEST-PC", result.Data!["machineName"]);
     }
 
+    [Theory]
+    [InlineData(ActionType.SleepPc, "sleep")]
+    [InlineData(ActionType.RestartPc, "restart")]
+    [InlineData(ActionType.ShutdownPc, "shutdown")]
+    public async Task PowerActions_WhenSucceeded_InvokeSystemActionsAndReturnOk(ActionType action, string expectedCall)
+    {
+        var system = new FakeSystemActions();
+        var dispatcher = CreateDispatcher(system: system);
+
+        var result = await dispatcher.DispatchAsync(new CommandRequest(action));
+
+        Assert.True(result.Success);
+        Assert.Equal(action, result.Action);
+        Assert.Equal([expectedCall], system.Calls);
+    }
+
+    [Theory]
+    [InlineData(ActionType.SleepPc, "SLEEP_FAILED")]
+    [InlineData(ActionType.RestartPc, "RESTART_FAILED")]
+    [InlineData(ActionType.ShutdownPc, "SHUTDOWN_FAILED")]
+    public async Task PowerActions_WhenFailed_ReturnStructuredErrorCode(ActionType action, string expectedErrorCode)
+    {
+        var system = new FakeSystemActions { ShouldSucceed = false };
+        var dispatcher = CreateDispatcher(system: system);
+
+        var result = await dispatcher.DispatchAsync(new CommandRequest(action));
+
+        Assert.False(result.Success);
+        Assert.Equal(action, result.Action);
+        Assert.Equal(expectedErrorCode, result.ErrorCode);
+    }
+
     [Fact]
     public void CommandRequest_SerializesActionAsString()
     {
@@ -109,7 +141,32 @@ public sealed class CommandDispatcherTests
 
     private sealed class FakeSystemActions : ISystemActions
     {
-        public bool LockWorkStation() => true;
+        public bool ShouldSucceed { get; init; } = true;
+        public List<string> Calls { get; } = [];
+
+        public bool LockWorkStation()
+        {
+            Calls.Add("lock");
+            return ShouldSucceed;
+        }
+
+        public bool Sleep()
+        {
+            Calls.Add("sleep");
+            return ShouldSucceed;
+        }
+
+        public bool Restart()
+        {
+            Calls.Add("restart");
+            return ShouldSucceed;
+        }
+
+        public bool Shutdown()
+        {
+            Calls.Add("shutdown");
+            return ShouldSucceed;
+        }
 
         public SystemStatsSnapshot GetStats() =>
             new("TEST-PC", 42.5, 8, TimeSpan.FromMinutes(120));

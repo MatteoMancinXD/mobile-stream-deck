@@ -213,8 +213,8 @@
     <strong id="activeModeLabel">—</strong>
     <span>| Audio attivo:</span>
     <strong id="activeAudioLabel">—</strong>
-    <button class="btn-ghost" type="button" id="audioDefaultBtn" disabled>Echo dot</button>
-    <button class="btn-ghost" type="button" id="audioGamingBtn" disabled>HyperX Cloud 3</button>
+    <button class="btn-ghost" type="button" id="audioDefaultBtn" disabled>Echo Dot-7AW</button>
+    <button class="btn-ghost" type="button" id="audioGamingBtn" disabled>HyperX Cloud III</button>
     <button class="btn-clean" type="button" id="cleanBtn" disabled>Clean</button>
     <button class="btn-full-reset" type="button" id="fullResetBtn" disabled>CHIUDI TUTTO</button>
   </div>
@@ -417,7 +417,11 @@
         lbl.textContent = b.label;
 
         btn.append(cat, lbl);
-        btn.onclick = () => executeCommand(b.command);
+        btn.onclick = () => {
+          const requiresConfirm = b.command.action === 'RestartPc' || b.command.action === 'ShutdownPc';
+          if (requiresConfirm && !window.confirm(`Confermi ${b.label}?`)) return;
+          executeCommand(b.command);
+        };
         gridEl.appendChild(btn);
       }
     }

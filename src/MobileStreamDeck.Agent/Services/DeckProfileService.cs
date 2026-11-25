@@ -380,7 +380,7 @@ internal static class DefaultDeckCatalog
         new("media-next", "Next", "skip_next", new CommandRequest(ActionType.MediaNext), Order: 6, Category: "Media", AccentColorHex: "#10B981"),
         new("sys-clean", "Clean", "cleaning_services", new CommandRequest(ActionType.Clean), Order: 80, Category: "System", AccentColorHex: "#10B981"),
         new("sys-stats", "System Stats", "monitoring", new CommandRequest(ActionType.GetSystemStats), Order: 90, Category: "System", AccentColorHex: "#A855F7"),
-        new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "System", AccentColorHex: "#EF4444"),
+        new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "Power", AccentColorHex: "#EF4444"),
         new("sys-sleep", "Sleep", "bedtime", new CommandRequest(ActionType.SleepPc), Order: 100, Category: "Power", AccentColorHex: "#6366F1"),
         new("sys-restart", "Restart", "restart_alt", new CommandRequest(ActionType.RestartPc), Order: 101, Category: "Power", AccentColorHex: "#F59E0B"),
         new("sys-shutdown", "Shutdown", "power_settings_new", new CommandRequest(ActionType.ShutdownPc), Order: 102, Category: "Power", AccentColorHex: "#EF4444")

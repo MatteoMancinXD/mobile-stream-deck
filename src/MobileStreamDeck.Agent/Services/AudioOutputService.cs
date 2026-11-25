@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using MobileStreamDeck.Contracts;
 
 namespace MobileStreamDeck.Agent.Services;
@@ -16,7 +17,8 @@ public sealed record AudioSwitchResult(
 /// </summary>
 public sealed class AudioOutputService(
     IAudioDeviceService audioDevices,
-    DeckConfigurationService configuration)
+    DeckConfigurationService configuration,
+    ILogger<AudioOutputService>? logger = null)
 {
     public AudioSwitchResult SwitchTo(string? target)
     {
@@ -38,7 +40,18 @@ public sealed class AudioOutputService(
 
         if (match is null)
         {
-            return new AudioSwitchResult(false, audioDevices.GetDefaultPlaybackDevice(), $"Audio playback device '{resolvedTarget}' was not found.", "AUDIO_DEVICE_NOT_FOUND");
+            var available = devices.Count > 0
+                ? string.Join(", ", devices.Select(d => $"'{d.Name}'"))
+                : "(none)";
+            logger?.LogWarning(
+                "Audio playback device '{Target}' was not found. Available playback devices: {AvailableDevices}",
+                resolvedTarget,
+                available);
+            return new AudioSwitchResult(
+                false,
+                audioDevices.GetDefaultPlaybackDevice(),
+                $"Audio playback device '{resolvedTarget}' was not found. Available devices: {available}.",
+                "AUDIO_DEVICE_NOT_FOUND");
         }
 
         if (!audioDevices.TrySetDefaultPlaybackDevice(match.Id, out var errorMessage))

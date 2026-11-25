@@ -4,3 +4,14 @@ obj/
 *.user
 TestResults/
 deck-configuration.json
+
+# Android / Gradle
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex

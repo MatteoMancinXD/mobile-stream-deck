@@ -129,6 +129,57 @@ public sealed class CleanEngineTests : IDisposable
             Assert.IsAssignableFrom<IEnumerable<string>>(result.Data!["skippedProtectedProcesses"]));
     }
 
+    [Fact]
+    public async Task Clean_NeverClosesOrTrimsAncestorTerminalChainHostingPcAgent()
+    {
+        var currentPid = Environment.ProcessId;
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(1000, "WindowsTerminal", HasMainWindow: true, SessionId: 1, ParentProcessId: 0),
+            new ProcessSnapshot(1001, "powershell", HasMainWindow: true, SessionId: 1, ParentProcessId: 1000),
+            new ProcessSnapshot(1002, "dotnet", HasMainWindow: false, SessionId: 1, ParentProcessId: 1001),
+            new ProcessSnapshot(currentPid, "MobileStreamDeck.Agent", HasMainWindow: false, SessionId: 1, ParentProcessId: 1002),
+            new ProcessSnapshot(2000, "notepad", HasMainWindow: true, SessionId: 1, ParentProcessId: 51),
+            new ProcessSnapshot(2001, "cmd", HasMainWindow: true, SessionId: 1, ParentProcessId: 51)
+        ]);
+        var config = new DeckConfigurationService(ConfigPath);
+        var dispatcher = new CommandDispatcher([new CleanCommandHandler(new CleanService(windowProcesses, config))]);
+
+        var result = await dispatcher.DispatchAsync(new CommandRequest(ActionType.Clean));
+
+        Assert.True(result.Success);
+        Assert.DoesNotContain(currentPid, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1002, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1001, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1000, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(currentPid, windowProcesses.TrimmedProcessIds);
+        Assert.DoesNotContain(1002, windowProcesses.TrimmedProcessIds);
+        Assert.DoesNotContain(1001, windowProcesses.TrimmedProcessIds);
+        Assert.DoesNotContain(1000, windowProcesses.TrimmedProcessIds);
+        Assert.Contains(2000, windowProcesses.ClosedProcessIds);
+        Assert.Contains(2001, windowProcesses.ClosedProcessIds);
+    }
+
+    [Fact]
+    public async Task Clean_NeverClosesOrTrimsAnyProcessNamedMobileStreamDeckAgent()
+    {
+        var otherAgentPid = Environment.ProcessId + 1000;
+        var windowProcesses = new FakeWindowProcessService(
+        [
+            new ProcessSnapshot(otherAgentPid, "MobileStreamDeck.Agent", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(2002, "notepad", HasMainWindow: true, SessionId: 1)
+        ]);
+        var config = new DeckConfigurationService(ConfigPath);
+        var dispatcher = new CommandDispatcher([new CleanCommandHandler(new CleanService(windowProcesses, config))]);
+
+        var result = await dispatcher.DispatchAsync(new CommandRequest(ActionType.Clean));
+
+        Assert.True(result.Success);
+        Assert.DoesNotContain(otherAgentPid, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(otherAgentPid, windowProcesses.TrimmedProcessIds);
+        Assert.Equal([2002], windowProcesses.ClosedProcessIds);
+    }
+
     private sealed class FakeWindowProcessService(IReadOnlyList<ProcessSnapshot> processes) : IWindowProcessService
     {
         public List<int> TrimmedProcessIds { get; } = [];

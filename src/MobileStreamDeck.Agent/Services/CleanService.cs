@@ -34,7 +34,8 @@ public sealed class CleanService(
     {
         var whitelist = BuildSafetyWhitelist(configuration.Current);
 
-        var currentProcessId = Environment.ProcessId;
+        var runningProcesses = windowProcesses.GetRunningProcesses();
+        var protectedPids = GetProtectedProcessIds(runningProcesses, Environment.ProcessId);
         var trimmed = new List<string>();
         var closed = new List<string>();
         var skippedProtected = new List<string>();
@@ -42,12 +43,12 @@ public sealed class CleanService(
         var seenClosed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenProtected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var process in windowProcesses.GetRunningProcesses())
+        foreach (var process in runningProcesses)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var normalizedName = NormalizeProcessName(process.ProcessName);
-            if (IsCriticalOrSelf(process, normalizedName, currentProcessId))
+            if (IsCriticalOrSelf(process, normalizedName, protectedPids))
             {
                 continue;
             }
@@ -86,16 +87,17 @@ public sealed class CleanService(
     /// </summary>
     public IReadOnlyList<string> CloseAllUserWindows(CancellationToken cancellationToken = default)
     {
-        var currentProcessId = Environment.ProcessId;
+        var runningProcesses = windowProcesses.GetRunningProcesses();
+        var protectedPids = GetProtectedProcessIds(runningProcesses, Environment.ProcessId);
         var closed = new List<string>();
         var seenClosed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var process in windowProcesses.GetRunningProcesses())
+        foreach (var process in runningProcesses)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var normalizedName = NormalizeProcessName(process.ProcessName);
-            if (IsCriticalOrSelf(process, normalizedName, currentProcessId) || !process.HasMainWindow)
+            if (IsCriticalOrSelf(process, normalizedName, protectedPids) || !process.HasMainWindow)
             {
                 continue;
             }
@@ -133,8 +135,32 @@ public sealed class CleanService(
         }
     }
 
-    private static bool IsCriticalOrSelf(ProcessSnapshot process, string normalizedName, int currentProcessId) =>
-        process.ProcessId == currentProcessId ||
+    internal static HashSet<int> GetProtectedProcessIds(IReadOnlyList<ProcessSnapshot> processes, int currentProcessId)
+    {
+        var parentByPid = new Dictionary<int, int>();
+        foreach (var process in processes)
+        {
+            parentByPid.TryAdd(process.ProcessId, process.ParentProcessId);
+        }
+
+        var protectedPids = new HashSet<int> { currentProcessId };
+        var current = currentProcessId;
+        while (parentByPid.TryGetValue(current, out var parentId) &&
+               parentId > 0 &&
+               protectedPids.Add(parentId))
+        {
+            current = parentId;
+        }
+
+        return protectedPids;
+    }
+
+    internal static bool IsAgentProcess(string normalizedName) =>
+        string.Equals(normalizedName, "MobileStreamDeck.Agent", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCriticalOrSelf(ProcessSnapshot process, string normalizedName, IReadOnlySet<int> protectedPids) =>
+        protectedPids.Contains(process.ProcessId) ||
+        IsAgentProcess(normalizedName) ||
         process.ProcessId <= 4 ||
         process.SessionId == 0 ||
         CriticalSystemProcesses.Contains(normalizedName);

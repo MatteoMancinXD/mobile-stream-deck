@@ -68,7 +68,7 @@ public sealed class FullResetTests : IDisposable
 
         var currentState = profileService.GetCurrentState();
         Assert.Equal(DeckModeIds.Idle, currentState.ActiveModeId);
-        Assert.Equal("Autoparlanti (Echo dot)", currentState.ActiveAudioDevice?.Name);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", currentState.ActiveAudioDevice?.Name);
         Assert.Single(hubContext.BroadcastedStates);
         Assert.Equal(DeckModeIds.Idle, hubContext.BroadcastedStates[0].ActiveModeId);
     }
@@ -98,6 +98,50 @@ public sealed class FullResetTests : IDisposable
         Assert.Equal(DeckModeIds.Idle, hubContext.BroadcastedStates[0].ActiveModeId);
     }
 
+    [Fact]
+    public async Task FullReset_NeverClosesAncestorTerminalChainHostingPcAgent()
+    {
+        var currentPid = Environment.ProcessId;
+        var (profileService, windowProcesses, _, _, _, _) = await CreateActiveGamingSutAsync(
+        [
+            new ProcessSnapshot(1000, "WindowsTerminal", HasMainWindow: true, SessionId: 1, ParentProcessId: 0),
+            new ProcessSnapshot(1001, "pwsh", HasMainWindow: true, SessionId: 1, ParentProcessId: 1000),
+            new ProcessSnapshot(1002, "dotnet", HasMainWindow: false, SessionId: 1, ParentProcessId: 1001),
+            new ProcessSnapshot(currentPid, "MobileStreamDeck.Agent", HasMainWindow: false, SessionId: 1, ParentProcessId: 1002),
+            new ProcessSnapshot(2000, "chrome", HasMainWindow: true, SessionId: 1, ParentProcessId: 51),
+            new ProcessSnapshot(2001, "notepad", HasMainWindow: true, SessionId: 1, ParentProcessId: 51)
+        ]);
+
+        var dispatcher = new CommandDispatcher([new FullResetCommandHandler(profileService)]);
+        var result = await dispatcher.DispatchAsync(new CommandRequest(ActionType.FullReset, CommandId: "reset-ancestors"));
+
+        Assert.True(result.Success);
+        Assert.Contains(2000, windowProcesses.ClosedProcessIds);
+        Assert.Contains(2001, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(currentPid, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1002, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1001, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(1000, windowProcesses.ClosedProcessIds);
+    }
+
+    [Fact]
+    public async Task FullReset_NeverClosesAnyProcessNamedMobileStreamDeckAgent()
+    {
+        var otherAgentPid = Environment.ProcessId + 1000;
+        var (profileService, windowProcesses, _, _, _, _) = await CreateActiveGamingSutAsync(
+        [
+            new ProcessSnapshot(otherAgentPid, "MobileStreamDeck.Agent", HasMainWindow: true, SessionId: 1),
+            new ProcessSnapshot(2002, "notepad", HasMainWindow: true, SessionId: 1)
+        ]);
+
+        var dispatcher = new CommandDispatcher([new FullResetCommandHandler(profileService)]);
+        var result = await dispatcher.DispatchAsync(new CommandRequest(ActionType.FullReset, CommandId: "reset-agent-name"));
+
+        Assert.True(result.Success);
+        Assert.DoesNotContain(otherAgentPid, windowProcesses.ClosedProcessIds);
+        Assert.Contains(2002, windowProcesses.ClosedProcessIds);
+    }
+
     private async Task<(
         DeckProfileService ProfileService,
         RecordingWindowProcessService WindowProcesses,
@@ -110,8 +154,8 @@ public sealed class FullResetTests : IDisposable
         var windowProcesses = new RecordingWindowProcessService(processes, log);
         var audioDevices = new RecordingAudioDeviceService(
             [
-                new AudioDeviceInfo("dev-1", "Autoparlanti (Echo dot)", IsDefault: false),
-                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud 3)", IsDefault: true)
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: false),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: true)
             ],
             log);
         var hubContext = new RecordingDeckHubContext(log);

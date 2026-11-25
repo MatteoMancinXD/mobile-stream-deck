@@ -14,11 +14,14 @@ public interface IInputSender
 }
 
 /// <summary>
-/// Abstraction over Windows system operations (lock screen, memory/CPU info).
+/// Abstraction over Windows system operations (lock screen, power actions, memory/CPU info).
 /// </summary>
 public interface ISystemActions
 {
     bool LockWorkStation();
+    bool Sleep();
+    bool Restart();
+    bool Shutdown();
     SystemStatsSnapshot GetStats();
 }
 
@@ -37,7 +40,8 @@ public sealed record ProcessSnapshot(
     int ProcessId,
     string ProcessName,
     bool HasMainWindow,
-    int SessionId);
+    int SessionId,
+    int ParentProcessId = 0);
 
 /// <summary>
 /// Abstraction over Windows process enumeration, working-set trimming, and graceful window closing.
@@ -98,7 +102,46 @@ public sealed class WindowsSystemActions : ISystemActions
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool LockWorkStation();
 
+    [DllImport("powrprof.dll", SetLastError = true)]
+    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
     bool ISystemActions.LockWorkStation() => OperatingSystem.IsWindows() && LockWorkStation();
+
+    public bool Sleep() =>
+        OperatingSystem.IsWindows() && SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false);
+
+    public bool Restart() => RunShutdownCommand("/r /t 0");
+
+    public bool Shutdown() => RunShutdownCommand("/s /t 0");
+
+    private static bool RunShutdownCommand(string arguments)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = "shutdown",
+                Arguments = arguments,
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+            if (process is null)
+            {
+                return false;
+            }
+
+            return !process.WaitForExit(3000) || process.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public SystemStatsSnapshot GetStats()
     {
@@ -129,8 +172,26 @@ public sealed class DefaultProcessLauncher : IProcessLauncher
 public sealed class WindowsWindowProcessService : IWindowProcessService
 {
     private const uint WmClose = 0x0010;
+    private const uint Th32csSnapProcess = 0x00000002;
+    private static readonly nint InvalidHandleValue = -1;
 
     private delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProcessEntry32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public nuint th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSizeEx(
@@ -138,6 +199,18 @@ public sealed class WindowsWindowProcessService : IWindowProcessService
         nint dwMinimumWorkingSetSize,
         nint dwMaximumWorkingSetSize,
         uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32FirstW(nint hSnapshot, ref ProcessEntry32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool Process32NextW(nint hSnapshot, ref ProcessEntry32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint hObject);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
@@ -150,6 +223,7 @@ public sealed class WindowsWindowProcessService : IWindowProcessService
 
     public IReadOnlyList<ProcessSnapshot> GetRunningProcesses()
     {
+        var parentByPid = GetParentProcessMap();
         var snapshots = new List<ProcessSnapshot>();
         foreach (var process in Process.GetProcesses())
         {
@@ -161,7 +235,8 @@ public sealed class WindowsWindowProcessService : IWindowProcessService
                         process.Id,
                         process.ProcessName,
                         process.MainWindowHandle != nint.Zero,
-                        process.SessionId));
+                        process.SessionId,
+                        parentByPid.GetValueOrDefault(process.Id, 0)));
                 }
                 catch
                 {
@@ -171,6 +246,55 @@ public sealed class WindowsWindowProcessService : IWindowProcessService
         }
 
         return snapshots;
+    }
+
+    private static Dictionary<int, int> GetParentProcessMap()
+    {
+        var map = new Dictionary<int, int>();
+        if (!OperatingSystem.IsWindows())
+        {
+            return map;
+        }
+
+        var snapshot = InvalidHandleValue;
+        try
+        {
+            snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+            if (snapshot == InvalidHandleValue || snapshot == nint.Zero)
+            {
+                return map;
+            }
+
+            var entry = new ProcessEntry32W
+            {
+                dwSize = (uint)Marshal.SizeOf<ProcessEntry32W>(),
+                szExeFile = string.Empty
+            };
+
+            if (!Process32FirstW(snapshot, ref entry))
+            {
+                return map;
+            }
+
+            do
+            {
+                map.TryAdd((int)entry.th32ProcessID, (int)entry.th32ParentProcessID);
+            }
+            while (Process32NextW(snapshot, ref entry));
+        }
+        catch
+        {
+            // Fall back to empty parent map if Toolhelp32 fails.
+        }
+        finally
+        {
+            if (snapshot != InvalidHandleValue && snapshot != nint.Zero)
+            {
+                CloseHandle(snapshot);
+            }
+        }
+
+        return map;
     }
 
     public bool TrimWorkingSet(int processId) =>
