@@ -140,7 +140,7 @@ public sealed class ModeTransitionTests : IDisposable
         Assert.Contains(201, windowProcesses.ClosedProcessIds);
         Assert.Contains(202, windowProcesses.ClosedProcessIds);
         Assert.Contains(203, windowProcesses.ClosedProcessIds);
-        Assert.Equal(["antigravity", "https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal(["antigravity", "Antigravity IDE", "https://github.com"], launcher.LaunchedTargets);
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public sealed class ModeTransitionTests : IDisposable
 
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
-        Assert.Equal([expectedExe, "https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal([expectedExe, "Antigravity IDE", "https://github.com"], launcher.LaunchedTargets);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class ModeTransitionTests : IDisposable
 
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
-        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal(["Antigravity IDE", "https://github.com"], launcher.LaunchedTargets);
         Assert.Single(hub.BroadcastedStates);
         Assert.Equal(DeckModeIds.Dev, hub.BroadcastedStates[0].ActiveModeId);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("antigravity", StringComparison.OrdinalIgnoreCase));
@@ -304,6 +304,158 @@ public sealed class ModeTransitionTests : IDisposable
         Assert.DoesNotContain(302, windowProcesses.ClosedProcessIds);
         Assert.Empty(launcher.LaunchedTargets);
         Assert.Contains("close-explorer", log);
+    }
+
+    [Fact]
+    public async Task IdleToDev_ResolvesBothAntigravityAndAntigravityIde_WhenPresent()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var expectedStandardExe = Path.Combine(localAppData, "Programs", "Antigravity", "Antigravity.exe");
+        var expectedIdeExe = Path.Combine(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe");
+        var service = CreateProfileService(
+            windowProcesses,
+            launcher,
+            audioDevices,
+            hub,
+            fileExists: path =>
+                string.Equals(path, expectedStandardExe, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, expectedIdeExe, StringComparison.OrdinalIgnoreCase));
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
+        Assert.Equal([expectedStandardExe, expectedIdeExe, "https://github.com"], launcher.LaunchedTargets);
+    }
+
+    [Fact]
+    public async Task DevToIdle_ClosesBothAntigravityAndAntigravityIde_LeavesWhitelistedBrowserUntouched()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService(
+            [
+                new ProcessSnapshot(301, "antigravity", HasMainWindow: true, SessionId: 1),
+                new ProcessSnapshot(302, "Antigravity IDE", HasMainWindow: true, SessionId: 1),
+                new ProcessSnapshot(303, "chrome", HasMainWindow: true, SessionId: 1)
+            ],
+            log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub);
+
+        await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+        windowProcesses.ClosedProcessIds.Clear();
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Idle);
+
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Idle, state!.ActiveModeId);
+        Assert.Contains(301, windowProcesses.ClosedProcessIds);
+        Assert.Contains(302, windowProcesses.ClosedProcessIds);
+        Assert.DoesNotContain(303, windowProcesses.ClosedProcessIds);
+    }
+
+    [Fact]
+    public async Task DevTransition_WhenOneAntigravityThrows_StillLaunchesSecondAndGitHub_AndBroadcastsState()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(
+            log,
+            onStart: target =>
+            {
+                if (string.Equals(target, "antigravity", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new Win32Exception("The system cannot find the file specified.");
+                }
+
+                return true;
+            });
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var logger = new RecordingLogger<DeckProfileService>();
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub, logger: logger);
+
+        var state = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+
+        Assert.NotNull(state);
+        Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
+        Assert.Equal(["Antigravity IDE", "https://github.com"], launcher.LaunchedTargets);
+        Assert.Single(hub.BroadcastedStates);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Error && e.Message.Contains("antigravity", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task IdleAndDevModes_ExposeExpectedQuickButtonsCatalog()
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService([], log);
+        var hub = new RecordingDeckHubContext(log);
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub);
+
+        var idleState = service.GetCurrentState();
+        Assert.Contains(idleState.Buttons, b =>
+            b.Label == "Spotify" &&
+            b.Command.Action == ActionType.LaunchApp &&
+            b.Command.Parameters?["target"] == "spotify");
+        Assert.Contains(idleState.Buttons, b =>
+            b.Label == "YouTube" &&
+            b.Command.Action == ActionType.LaunchApp &&
+            b.Command.Parameters?["target"] == "https://www.youtube.com");
+        Assert.Contains(idleState.Buttons, b =>
+            b.Label == "Notepad" &&
+            b.Command.Action == ActionType.LaunchApp &&
+            b.Command.Parameters?["target"] == "notepad");
+
+        var devState = await service.TrySetActiveModeAsync(DeckModeIds.Dev);
+        Assert.NotNull(devState);
+        Assert.Contains(devState!.Buttons, b => b.Label == "Terminal");
+        Assert.Contains(devState.Buttons, b => b.Label == "Mic Mute");
+        Assert.Contains(devState.Buttons, b =>
+            b.Label == "Notepad" &&
+            b.Command.Action == ActionType.LaunchApp &&
+            b.Command.Parameters?["target"] == "notepad");
+        Assert.DoesNotContain(devState.Buttons, b => b.Label == "YouTube");
+    }
+
+    [Theory]
+    [InlineData(DeckModeIds.Idle)]
+    [InlineData(DeckModeIds.Gaming)]
+    [InlineData(DeckModeIds.Dev)]
+    [InlineData(DeckModeIds.Studio)]
+    public async Task EveryMode_ExposesUniversalSwitchAudioToggleButton(string modeId)
+    {
+        var log = new List<string>();
+        var windowProcesses = new RecordingWindowProcessService([], log);
+        var launcher = new RecordingProcessLauncher(log);
+        var audioDevices = new RecordingAudioDeviceService(
+            [
+                new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+                new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
+            ],
+            log);
+        var hub = new RecordingDeckHubContext(log);
+        var service = CreateProfileService(windowProcesses, launcher, audioDevices, hub);
+
+        var state = await service.TrySetActiveModeAsync(modeId);
+
+        Assert.NotNull(state);
+        var expectedIcon = string.Equals(modeId, DeckModeIds.Gaming, StringComparison.OrdinalIgnoreCase)
+            ? "headphones"
+            : "speaker";
+        Assert.Contains(state!.Buttons, b =>
+            b.Label == "Switch Audio" &&
+            b.Icon == expectedIcon &&
+            b.Command.Action == ActionType.SwitchAudio &&
+            b.Command.Parameters?["target"] == "toggle");
     }
 
     [Fact]

@@ -570,7 +570,7 @@ public sealed class PcAgentHttpTests : IDisposable
 
         var idleState = await client.GetFromJsonAsync<DeckState>("/api/deck/state");
         Assert.NotNull(idleState);
-        Assert.Equal(12, idleState!.Buttons.Count);
+        Assert.Equal(16, idleState!.Buttons.Count);
         Assert.Equal(
             [
                 "Volume -",
@@ -579,6 +579,10 @@ public sealed class PcAgentHttpTests : IDisposable
                 "Prev",
                 "Play/Pause",
                 "Next",
+                "Switch Audio",
+                "Spotify",
+                "YouTube",
+                "Notepad",
                 "Clean",
                 "System Stats",
                 "Lock PC",
@@ -596,6 +600,10 @@ public sealed class PcAgentHttpTests : IDisposable
                 ActionType.MediaPrevious,
                 ActionType.MediaPlayPause,
                 ActionType.MediaNext,
+                ActionType.SwitchAudio,
+                ActionType.LaunchApp,
+                ActionType.LaunchApp,
+                ActionType.LaunchApp,
                 ActionType.Clean,
                 ActionType.GetSystemStats,
                 ActionType.LockScreen,
@@ -609,7 +617,7 @@ public sealed class PcAgentHttpTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, modeResponse.StatusCode);
         var gamingState = await modeResponse.Content.ReadFromJsonAsync<DeckState>();
         Assert.NotNull(gamingState);
-        Assert.Equal(15, gamingState!.Buttons.Count);
+        Assert.Equal(16, gamingState!.Buttons.Count);
     }
 
     [Fact]
@@ -636,13 +644,10 @@ public sealed class PcAgentHttpTests : IDisposable
         var response = await client.PostAsJsonAsync("/api/deck/mode", new SetModeRequest(DeckModeIds.Dev));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var localAntigravity = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs",
-            "Antigravity",
-            "Antigravity.exe");
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var localAntigravity = Path.Combine(localAppData, "Programs", "Antigravity", "Antigravity.exe");
         var expectedFirstTarget = File.Exists(localAntigravity) ? localAntigravity : "antigravity";
-        Assert.Equal([expectedFirstTarget, "https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal([expectedFirstTarget, ResolveExpectedAntigravityIdeTarget(), "https://github.com"], launcher.LaunchedTargets);
     }
 
     [Fact]
@@ -667,7 +672,7 @@ public sealed class PcAgentHttpTests : IDisposable
         var state = await response.Content.ReadFromJsonAsync<DeckState>();
         Assert.NotNull(state);
         Assert.Equal(DeckModeIds.Dev, state!.ActiveModeId);
-        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal([ResolveExpectedAntigravityIdeTarget(), "https://github.com"], launcher.LaunchedTargets);
     }
 
     [Fact]
@@ -701,9 +706,19 @@ public sealed class PcAgentHttpTests : IDisposable
         var state = await hub.SetMode(DeckModeIds.Dev);
 
         Assert.Equal(DeckModeIds.Dev, state.ActiveModeId);
-        Assert.Equal(["https://github.com"], launcher.LaunchedTargets);
+        Assert.Equal([ResolveExpectedAntigravityIdeTarget(), "https://github.com"], launcher.LaunchedTargets);
         Assert.Single(broadcasted);
         Assert.Equal(DeckModeIds.Dev, broadcasted[0].ActiveModeId);
+    }
+
+    private static string ResolveExpectedAntigravityIdeTarget()
+    {
+        var localAntigravityIde = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "Antigravity IDE",
+            "Antigravity IDE.exe");
+        return File.Exists(localAntigravityIde) ? localAntigravityIde : "Antigravity IDE";
     }
 
     private static HttpClient AuthorizedClient(WebApplicationFactory<Program> agent, string token = Token)

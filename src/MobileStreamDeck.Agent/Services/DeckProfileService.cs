@@ -251,18 +251,26 @@ public sealed class DeckProfileService(
 
         if (string.Equals(app, "antigravity", StringComparison.OrdinalIgnoreCase))
         {
-            var localExe = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs",
-                "Antigravity",
-                "Antigravity.exe");
-            if (_fileExists(localExe))
-            {
-                return localExe;
-            }
+            return ResolveLocalProgramExe("Antigravity", "Antigravity.exe", "antigravity");
+        }
+
+        if (string.Equals(app, "antigravity-ide", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(app, "Antigravity IDE", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveLocalProgramExe("Antigravity IDE", "Antigravity IDE.exe", "Antigravity IDE");
         }
 
         return app;
+    }
+
+    private string ResolveLocalProgramExe(string folderName, string exeName, string fallback)
+    {
+        var localExe = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            folderName,
+            exeName);
+        return _fileExists(localExe) ? localExe : fallback;
     }
 
     private static ModeDefinition? FindMode(DeckConfiguration config, string modeId) =>
@@ -281,6 +289,12 @@ public sealed class DeckProfileService(
 
         foreach (var app in mode.Apps)
         {
+            if (string.Equals(app, "antigravity-ide", StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add("Antigravity IDE");
+                continue;
+            }
+
             var normalized = CleanService.NormalizeProcessName(app);
             if (!string.IsNullOrEmpty(normalized))
             {
@@ -337,9 +351,17 @@ public sealed class DeckProfileService(
 
     private DeckState BuildStateLocked()
     {
-        var buttons = ModeButtons.TryGetValue(_activeModeId, out var modeButtons)
-            ? BaseButtons.Concat(modeButtons)
-            : BaseButtons;
+        var activeAudio = SafeGetActiveAudioDevice();
+        var switchAudioIcon = AudioOutputService.IsMatchingDevice(activeAudio, configuration.Current.GamingAudioDevice)
+            ? "headphones"
+            : "speaker";
+
+        var buttons = (ModeButtons.TryGetValue(_activeModeId, out var modeButtons)
+                ? BaseButtons.Concat(modeButtons)
+                : BaseButtons)
+            .Select(b => string.Equals(b.Id, "sys-switch-audio", StringComparison.Ordinal)
+                ? b with { Icon = switchAudioIcon }
+                : b);
 
         var modes = configuration.Current.Modes
             .Select(m => new DeckModeSummary(m.Id, m.Name, m.Icon, m.Description, IsActive: false))
@@ -352,7 +374,7 @@ public sealed class DeckProfileService(
             modes,
             buttons.OrderBy(b => b.Order).ThenBy(b => b.Label, StringComparer.OrdinalIgnoreCase).ToList(),
             DateTimeOffset.UtcNow,
-            SafeGetActiveAudioDevice());
+            activeAudio);
     }
 
     private AudioDeviceInfo? SafeGetActiveAudioDevice()
@@ -378,6 +400,7 @@ internal static class DefaultDeckCatalog
         new("media-prev", "Prev", "skip_previous", new CommandRequest(ActionType.MediaPrevious), Order: 4, Category: "Media", AccentColorHex: "#10B981"),
         new("media-play", "Play/Pause", "play_pause", new CommandRequest(ActionType.MediaPlayPause), Order: 5, Category: "Media", AccentColorHex: "#10B981"),
         new("media-next", "Next", "skip_next", new CommandRequest(ActionType.MediaNext), Order: 6, Category: "Media", AccentColorHex: "#10B981"),
+        new("sys-switch-audio", "Switch Audio", "speaker", new CommandRequest(ActionType.SwitchAudio, new Dictionary<string, string> { ["target"] = "toggle" }), Order: 7, Category: "Media", AccentColorHex: "#8B5CF6"),
         new("sys-clean", "Clean", "cleaning_services", new CommandRequest(ActionType.Clean), Order: 80, Category: "System", AccentColorHex: "#10B981"),
         new("sys-stats", "System Stats", "monitoring", new CommandRequest(ActionType.GetSystemStats), Order: 90, Category: "System", AccentColorHex: "#A855F7"),
         new("sys-lock", "Lock PC", "lock", new CommandRequest(ActionType.LockScreen), Order: 99, Category: "Power", AccentColorHex: "#EF4444"),
@@ -392,10 +415,17 @@ internal static class DefaultDeckCatalog
     public static IReadOnlyDictionary<string, IReadOnlyList<DeckButton>> CreateModeButtons() =>
         new Dictionary<string, IReadOnlyList<DeckButton>>(StringComparer.OrdinalIgnoreCase)
         {
+            [DeckModeIds.Idle] =
+            [
+                new("idle-spotify", "Spotify", "music_note", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "spotify" }), Order: 10, Category: "Idle", AccentColorHex: "#22C55E"),
+                new("idle-youtube", "YouTube", "play_circle", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "https://www.youtube.com" }), Order: 11, Category: "Idle", AccentColorHex: "#EF4444"),
+                new("idle-notepad", "Notepad", "edit_note", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "notepad" }), Order: 12, Category: "Idle", AccentColorHex: "#14B8A6")
+            ],
             [DeckModeIds.Dev] =
             [
                 new("dev-terminal", "Terminal", "terminal", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "terminal" }), Order: 21, Category: "DEV", AccentColorHex: "#3B82F6"),
-                new("dev-mic-mute", "Mic Mute", "mic_off", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "CTRL+SHIFT+M" }), Order: 22, Category: "DEV", AccentColorHex: "#F59E0B")
+                new("dev-mic-mute", "Mic Mute", "mic_off", new CommandRequest(ActionType.KeyCombo, new Dictionary<string, string> { ["keys"] = "CTRL+SHIFT+M" }), Order: 22, Category: "DEV", AccentColorHex: "#F59E0B"),
+                new("dev-notepad", "Notepad", "edit_note", new CommandRequest(ActionType.LaunchApp, new Dictionary<string, string> { ["target"] = "notepad" }), Order: 23, Category: "DEV", AccentColorHex: "#14B8A6")
             ],
             [DeckModeIds.Gaming] =
             [

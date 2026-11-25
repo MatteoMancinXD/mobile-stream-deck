@@ -65,6 +65,14 @@ public sealed class AudioOutputService(
 
     private string ResolveTargetName(string target)
     {
+        if (string.Equals(target, "toggle", StringComparison.OrdinalIgnoreCase))
+        {
+            var current = audioDevices.GetDefaultPlaybackDevice();
+            return IsMatchingDevice(current, configuration.Current.GamingAudioDevice)
+                ? configuration.Current.DefaultAudioDevice
+                : configuration.Current.GamingAudioDevice;
+        }
+
         if (string.Equals(target, "default", StringComparison.OrdinalIgnoreCase))
         {
             return configuration.Current.DefaultAudioDevice;
@@ -77,4 +85,10 @@ public sealed class AudioOutputService(
 
         return target;
     }
+
+    internal static bool IsMatchingDevice(AudioDeviceInfo? device, string? configuredName) =>
+        device is not null &&
+        !string.IsNullOrWhiteSpace(configuredName) &&
+        (string.Equals(device.Name, configuredName, StringComparison.OrdinalIgnoreCase) ||
+         device.Name.Contains(configuredName, StringComparison.OrdinalIgnoreCase));
 }

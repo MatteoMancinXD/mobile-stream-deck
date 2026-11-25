@@ -131,6 +131,33 @@ public sealed class AudioOutputTests : IDisposable
         Assert.Equal("AUDIO_DEVICE_NOT_FOUND", result.ErrorCode);
     }
 
+    [Fact]
+    public async Task SwitchAudio_Toggle_SwitchesBetweenDefaultAndGamingInBothDirections()
+    {
+        var audioDevices = new FakeAudioDeviceService(
+        [
+            new AudioDeviceInfo("dev-1", "Altoparlanti (Echo Dot-7AW)", IsDefault: true),
+            new AudioDeviceInfo("dev-2", "Cuffie (HyperX Cloud III)", IsDefault: false)
+        ]);
+        var dispatcher = CreateDispatcher(audioDevices);
+
+        var toHeadset = await dispatcher.DispatchAsync(new CommandRequest(
+            ActionType.SwitchAudio,
+            new Dictionary<string, string> { ["target"] = "toggle" }));
+
+        Assert.True(toHeadset.Success);
+        Assert.Equal("dev-2", audioDevices.CurrentDefaultId);
+        Assert.Equal("Cuffie (HyperX Cloud III)", audioDevices.GetDefaultPlaybackDevice()?.Name);
+
+        var toSpeakers = await dispatcher.DispatchAsync(new CommandRequest(
+            ActionType.SwitchAudio,
+            new Dictionary<string, string> { ["target"] = "toggle" }));
+
+        Assert.True(toSpeakers.Success);
+        Assert.Equal("dev-1", audioDevices.CurrentDefaultId);
+        Assert.Equal("Altoparlanti (Echo Dot-7AW)", audioDevices.GetDefaultPlaybackDevice()?.Name);
+    }
+
     private CommandDispatcher CreateDispatcher(FakeAudioDeviceService audioDevices)
     {
         var configService = new DeckConfigurationService(ConfigPath);

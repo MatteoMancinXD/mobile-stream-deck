@@ -30,15 +30,18 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.AlertDialog
@@ -728,6 +731,9 @@ private fun resolveDeckButtonIcon(button: DeckButton): ImageVector =
         "mic_off" -> Icons.Default.MicOff
         "chat" -> Icons.AutoMirrored.Filled.Chat
         "music_note" -> Icons.Default.MusicNote
+        "play_circle" -> Icons.Default.PlayCircle
+        "headphones", "headset" -> Icons.Default.Headphones
+        "speaker" -> Icons.Default.Speaker
         "videogame_asset" -> Icons.Default.VideogameAsset
         "edit_note" -> Icons.Default.EditNote
         "calculate" -> Icons.Default.Calculate

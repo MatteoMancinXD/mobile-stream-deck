@@ -225,6 +225,32 @@
 
   <script>
     const TOKEN_STORAGE_KEY = 'msd.pairingToken';
+    const BUTTON_ICONS = {
+      volume_down: '🔉',
+      volume_up: '🔊',
+      volume_off: '🔇',
+      skip_previous: '⏮️',
+      play_pause: '⏯️',
+      skip_next: '⏭️',
+      headphones: '🎧',
+      headset: '🎧',
+      speaker: '🔊',
+      music_note: '🎵',
+      play_circle: '▶️',
+      edit_note: '📝',
+      cleaning_services: '🧹',
+      monitoring: '📊',
+      lock: '🔒',
+      bedtime: '🌙',
+      restart_alt: '🔄',
+      power_settings_new: '⏻',
+      terminal: '💻',
+      mic_off: '🎙️',
+      chat: '💬',
+      videogame_asset: '🎮',
+      calculate: '🧮',
+      desktop_windows: '🖥️'
+    };
     let currentState = null;
     let hasLogged = false;
     let fullResetArmed = false;
@@ -412,15 +438,22 @@
         cat.className = 'cat';
         cat.textContent = b.category || 'General';
 
+        const ico = document.createElement('span');
+        ico.className = 'ico';
+        ico.textContent = BUTTON_ICONS[(b.icon || '').toLowerCase()] || '⚡';
+
         const lbl = document.createElement('span');
         lbl.className = 'lbl';
         lbl.textContent = b.label;
 
-        btn.append(cat, lbl);
-        btn.onclick = () => {
+        btn.append(cat, ico, lbl);
+        btn.onclick = async () => {
           const requiresConfirm = b.command.action === 'RestartPc' || b.command.action === 'ShutdownPc';
           if (requiresConfirm && !window.confirm(`Confermi ${b.label}?`)) return;
-          executeCommand(b.command);
+          await executeCommand(b.command);
+          if (b.command.action === 'SwitchAudio') {
+            await loadState();
+          }
         };
         gridEl.appendChild(btn);
       }
