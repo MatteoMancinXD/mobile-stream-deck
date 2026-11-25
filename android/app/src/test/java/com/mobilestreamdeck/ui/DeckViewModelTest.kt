@@ -460,6 +460,132 @@ class DeckViewModelTest {
         assertEquals(false, entry?.isError)
         assertTrue(entry?.details?.contains("Full Reset completed") == true)
     }
+
+    @Test
+    fun `executeQuickAction GetSystemStats populates systemStats popup state with formatted metrics and active audio`() = runTest(testDispatcher) {
+        val transport = FakeDeckTransport(
+            onConnect = {
+                emitStatus(ConnectionStatus.Connected)
+                emitDeckState(
+                    DeckState(
+                        activeModeId = "dev",
+                        activeAudioDevice = AudioDeviceInfo(id = "spk-1", name = "Desktop Speakers", isDefault = true)
+                    )
+                )
+            },
+            onExecuteCommand = { request ->
+                CommandResult(
+                    commandId = "cmd-stats",
+                    action = request.action,
+                    success = true,
+                    message = "System stats for WORKSTATION-1",
+                    data = mapOf(
+                        "machineName" to "WORKSTATION-1",
+                        "agentMemoryMb" to 42.5,
+                        "processorCount" to 16.0,
+                        "uptimeMinutes" to 125.0
+                    ),
+                    timestamp = "2026-11-25T10:00:00Z"
+                )
+            }
+        )
+        val repo = FakeSettingsRepository(AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "tok"))
+        val viewModel = DeckViewModel(repo, transport)
+
+        viewModel.connect()
+        advanceUntilIdle()
+
+        val statsButton = DeckButton(
+            id = "sys-stats",
+            label = "System Stats",
+            icon = "monitoring",
+            command = CommandRequest(action = "GetSystemStats"),
+            order = 90
+        )
+
+        viewModel.executeQuickAction(statsButton)
+        advanceUntilIdle()
+
+        val stats = viewModel.uiState.value.systemStats
+        assertEquals(
+            SystemStatsUi(
+                host = "WORKSTATION-1",
+                agentRam = "42.5 MB",
+                cpus = "16",
+                uptime = "2h 5m",
+                activeAudioDevice = "Desktop Speakers"
+            ),
+            stats
+        )
+        assertEquals(1, viewModel.uiState.value.recentActivity.size)
+        assertNull(viewModel.uiState.value.commandFeedback)
+    }
+
+    @Test
+    fun `dismissSystemStats clears popup while keeping recentActivity`() = runTest(testDispatcher) {
+        val transport = FakeDeckTransport(
+            onExecuteCommand = { request ->
+                CommandResult(
+                    commandId = "cmd-stats",
+                    action = request.action,
+                    success = true,
+                    message = "System stats for WORKSTATION-1",
+                    data = mapOf(
+                        "machineName" to "WORKSTATION-1",
+                        "agentMemoryMb" to 42.5,
+                        "processorCount" to 16,
+                        "uptimeMinutes" to 125.0
+                    ),
+                    timestamp = "2026-11-25T10:00:00Z"
+                )
+            }
+        )
+        val viewModel = DeckViewModel(FakeSettingsRepository(AgentSettings()), transport)
+        val statsButton = DeckButton(
+            id = "sys-stats",
+            label = "System Stats",
+            icon = "monitoring",
+            command = CommandRequest(action = "GetSystemStats"),
+            order = 90
+        )
+
+        viewModel.executeQuickAction(statsButton)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.systemStats != null)
+
+        viewModel.dismissSystemStats()
+
+        assertNull(viewModel.uiState.value.systemStats)
+        assertEquals(1, viewModel.uiState.value.recentActivity.size)
+    }
+
+    @Test
+    fun `executeQuickAction GetSystemStats failure shows error feedback without opening stats popup`() = runTest(testDispatcher) {
+        val transport = FakeDeckTransport(
+            onExecuteCommand = {
+                throw IllegalStateException("Connection lost")
+            }
+        )
+        val viewModel = DeckViewModel(FakeSettingsRepository(AgentSettings()), transport)
+        val statsButton = DeckButton(
+            id = "sys-stats",
+            label = "System Stats",
+            icon = "monitoring",
+            command = CommandRequest(action = "GetSystemStats"),
+            order = 90
+        )
+
+        viewModel.executeQuickAction(statsButton)
+        advanceUntilIdle()
+
+        val ui = viewModel.uiState.value
+        assertNull(ui.systemStats)
+        assertEquals(true, ui.commandFeedback?.isError)
+        assertEquals("System Stats", ui.commandFeedback?.title)
+        assertEquals("Connection lost", ui.commandFeedback?.message)
+        assertEquals(1, ui.recentActivity.size)
+        assertTrue(ui.recentActivity.first().isError)
+    }
 }
 
 private class FakeSettingsRepository(

@@ -284,6 +284,96 @@ class DeckAndSettingsScreenTest {
         assertEquals(1, fullResetCount)
     }
 
+    @Test
+    fun deckScreen_tappingSystemStatsTile_dispatchesAction() {
+        var clicked: DeckButton? = null
+        val statsState = connectedDeckState().copy(
+            deckState = connectedDeckState().deckState?.copy(
+                buttons = listOf(
+                    DeckButton("sys-stats", "System Stats", "monitoring", CommandRequest(CommandActions.GET_SYSTEM_STATS), order = 90)
+                )
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = statsState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {},
+                    onQuickActionClick = { clicked = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("deck-tile-sys-stats").performClick()
+        assertEquals(CommandActions.GET_SYSTEM_STATS, clicked?.command?.action)
+    }
+
+    @Test
+    fun deckScreen_systemStats_displaysModalWithMetrics_andDismissesCleanly() {
+        var dismissedCount = 0
+        val statsUiState = connectedDeckState().copy(
+            systemStats = SystemStatsUi(
+                host = "WORKSTATION-1",
+                agentRam = "42.5 MB",
+                cpus = "16",
+                uptime = "2h 5m",
+                activeAudioDevice = "Desktop Speakers"
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = statsUiState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {},
+                    onDismissSystemStats = { dismissedCount++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("system-stats-dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("WORKSTATION-1").assertIsDisplayed()
+        composeRule.onNodeWithText("42.5 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("16").assertIsDisplayed()
+        composeRule.onNodeWithText("2h 5m").assertIsDisplayed()
+        composeRule.onNodeWithText("Desktop Speakers").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("system-stats-close-button").performClick()
+        assertEquals(1, dismissedCount)
+    }
+
+    @Test
+    fun deckScreen_systemStats_notShownWhenNull_evenWithErrorFeedback() {
+        val errorState = connectedDeckState().copy(
+            systemStats = null,
+            commandFeedback = CommandFeedback(
+                title = "System Stats",
+                message = "Connection lost",
+                isError = true
+            )
+        )
+
+        composeRule.setContent {
+            MobileStreamDeckTheme {
+                DeckScreen(
+                    uiState = errorState,
+                    onConnectClick = {},
+                    onDisconnectClick = {},
+                    onOpenSettingsClick = {},
+                    onDismissSystemStats = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("system-stats-dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("deck-error-notice").assertIsDisplayed()
+    }
+
     private fun setConnectedDeckContent(onFullResetConfirm: () -> Unit) {
         composeRule.setContent {
             MobileStreamDeckTheme {

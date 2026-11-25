@@ -83,7 +83,8 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
                 onSelectMode = viewModel::selectMode,
                 onQuickActionClick = viewModel::executeQuickAction,
                 onFullResetConfirm = viewModel::executeFullReset,
-                onDismissFeedback = viewModel::dismissFeedback
+                onDismissFeedback = viewModel::dismissFeedback,
+                onDismissSystemStats = viewModel::dismissSystemStats
             )
             AppScreen.Settings -> SettingsScreen(
                 uiState = uiState,

@@ -40,6 +40,14 @@ data class RecentActivityItem(
     val isError: Boolean = false
 )
 
+data class SystemStatsUi(
+    val host: String,
+    val agentRam: String,
+    val cpus: String,
+    val uptime: String,
+    val activeAudioDevice: String? = null
+)
+
 data class DeckUiState(
     val settings: AgentSettings = AgentSettings(),
     val portInput: String = AgentSettings.DEFAULT_PORT.toString(),
@@ -47,6 +55,7 @@ data class DeckUiState(
     val deckState: DeckState? = null,
     val transitioningModeId: String? = null,
     val commandFeedback: CommandFeedback? = null,
+    val systemStats: SystemStatsUi? = null,
     val recentActivity: List<RecentActivityItem> = emptyList(),
     val deckConfiguration: DeckConfiguration? = null,
     val selectedLauncherId: String = "",
@@ -183,17 +192,26 @@ class DeckViewModel(
     }
 
     fun executeQuickAction(button: DeckButton) {
+        val isStatsRequest = button.command.action.equals(CommandActions.GET_SYSTEM_STATS, ignoreCase = true)
         dispatchCommand(
             title = button.label,
             request = button.command
-        )
+        ) { state, result ->
+            if (isStatsRequest) {
+                state.copy(
+                    systemStats = buildSystemStatsUi(result.data, state.deckState?.activeAudioDevice?.name)
+                )
+            } else {
+                state
+            }
+        }
     }
 
     fun executeFullReset() {
         dispatchCommand(
             title = "CHIUDI TUTTO",
             request = CommandRequest(action = CommandActions.FULL_RESET)
-        ) { state ->
+        ) { state, _ ->
             state.copy(
                 deckState = state.deckState?.withActiveMode(DeckModeIds.IDLE)
             )
@@ -203,7 +221,7 @@ class DeckViewModel(
     private fun dispatchCommand(
         title: String,
         request: CommandRequest,
-        onSuccessState: (DeckUiState) -> DeckUiState = { it }
+        onSuccessState: (DeckUiState, com.mobilestreamdeck.transport.CommandResult) -> DeckUiState = { state, _ -> state }
     ) {
         viewModelScope.launch {
             try {
@@ -221,7 +239,7 @@ class DeckViewModel(
                     isError = !result.success
                 )
                 _uiState.update { state ->
-                    val nextState = if (result.success) onSuccessState(state) else state
+                    val nextState = if (result.success) onSuccessState(state, result) else state
                     nextState.copy(
                         commandFeedback = if (result.success) {
                             null
@@ -247,6 +265,10 @@ class DeckViewModel(
 
     fun dismissFeedback() {
         _uiState.update { it.copy(commandFeedback = null) }
+    }
+
+    fun dismissSystemStats() {
+        _uiState.update { it.copy(systemStats = null) }
     }
 
     fun selectLauncherPreset(presetId: String) {
@@ -358,6 +380,43 @@ class DeckViewModel(
             ).joinToString(" • ")
         }
         return data.entries.joinToString(" • ") { (k, v) -> "$k: $v" }
+    }
+
+    private fun buildSystemStatsUi(
+        data: Map<String, Any?>?,
+        fallbackAudioDevice: String?
+    ): SystemStatsUi {
+        val host = data?.get("machineName")?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown"
+        val agentRam = formatMetricNumber(data?.get("agentMemoryMb"))?.let { "$it MB" } ?: "—"
+        val cpus = formatWholeNumber(data?.get("processorCount")) ?: "—"
+        val uptime = formatUptime(data?.get("uptimeMinutes"))
+        val audio = data?.get("activeAudioDevice")?.toString()?.takeIf { it.isNotBlank() }
+            ?: fallbackAudioDevice?.takeIf { it.isNotBlank() }
+        return SystemStatsUi(
+            host = host,
+            agentRam = agentRam,
+            cpus = cpus,
+            uptime = uptime,
+            activeAudioDevice = audio
+        )
+    }
+
+    private fun formatMetricNumber(raw: Any?): String? {
+        val number = (raw as? Number)?.toDouble() ?: raw?.toString()?.toDoubleOrNull() ?: return null
+        return if (number % 1.0 == 0.0) number.toLong().toString() else String.format(java.util.Locale.US, "%.1f", number)
+    }
+
+    private fun formatWholeNumber(raw: Any?): String? {
+        val number = (raw as? Number)?.toDouble() ?: raw?.toString()?.toDoubleOrNull() ?: return null
+        return kotlin.math.round(number).toLong().toString()
+    }
+
+    private fun formatUptime(raw: Any?): String {
+        val minutes = (raw as? Number)?.toDouble() ?: raw?.toString()?.toDoubleOrNull() ?: return "—"
+        val totalMinutes = kotlin.math.round(minutes).toLong().coerceAtLeast(0L)
+        val hours = totalMinutes / 60L
+        val mins = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
     }
 
     override fun onCleared() {

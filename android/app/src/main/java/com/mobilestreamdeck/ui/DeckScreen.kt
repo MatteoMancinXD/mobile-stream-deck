@@ -102,6 +102,7 @@ fun DeckScreen(
     onQuickActionClick: (DeckButton) -> Unit = {},
     onFullResetConfirm: () -> Unit = {},
     onDismissFeedback: () -> Unit = {},
+    onDismissSystemStats: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var fullResetStep by remember { mutableStateOf(FullResetConfirmationStep.None) }
@@ -199,6 +200,13 @@ fun DeckScreen(
             onFullResetConfirm()
         }
     )
+
+    uiState.systemStats?.let { stats ->
+        SystemStatsDialog(
+            stats = stats,
+            onDismiss = onDismissSystemStats
+        )
+    }
 }
 
 @Composable
@@ -557,6 +565,73 @@ private fun PowerActionConfirmationDialog(
             }
         }
     )
+}
+
+@Composable
+private fun SystemStatsDialog(
+    stats: SystemStatsUi,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("system-stats-dialog"),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Analytics,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("System Stats")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SystemStatsRow(label = "Host", value = stats.host)
+                SystemStatsRow(label = "Agent RAM", value = stats.agentRam)
+                SystemStatsRow(label = "CPUs", value = stats.cpus)
+                SystemStatsRow(label = "Uptime", value = stats.uptime)
+                stats.activeAudioDevice?.let { audio ->
+                    SystemStatsRow(label = "Audio", value = audio)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("system-stats-close-button")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun SystemStatsRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }
 
 @Composable
