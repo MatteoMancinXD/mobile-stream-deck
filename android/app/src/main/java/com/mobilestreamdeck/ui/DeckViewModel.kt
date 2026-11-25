@@ -21,10 +21,21 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class CommandFeedback(
     val title: String,
     val message: String,
+    val details: String? = null,
+    val isError: Boolean = false
+)
+
+data class RecentActivityItem(
+    val timestamp: String,
+    val title: String,
+    val outcome: String,
     val details: String? = null,
     val isError: Boolean = false
 )
@@ -36,6 +47,7 @@ data class DeckUiState(
     val deckState: DeckState? = null,
     val transitioningModeId: String? = null,
     val commandFeedback: CommandFeedback? = null,
+    val recentActivity: List<RecentActivityItem> = emptyList(),
     val deckConfiguration: DeckConfiguration? = null,
     val selectedLauncherId: String = "",
     val isSavingConfiguration: Boolean = false
@@ -143,23 +155,29 @@ class DeckViewModel(
         viewModelScope.launch {
             try {
                 val updated = deckTransport.setMode(modeId)
+                val modeName = updated.availableModes
+                    .firstOrNull { it.id.equals(updated.activeModeId, ignoreCase = true) }
+                    ?.name ?: updated.activeModeId
+                val activity = RecentActivityItem(
+                    timestamp = formatActivityTimestamp(updated.updatedAt),
+                    title = "Mode: $modeName",
+                    outcome = "Success",
+                    details = updated.activeAudioDevice?.let { "Audio: ${it.name}" },
+                    isError = false
+                )
                 _uiState.update {
                     it.copy(
                         transitioningModeId = null,
-                        deckState = updated
+                        deckState = updated,
+                        recentActivity = prependActivity(it.recentActivity, activity)
                     )
                 }
             } catch (error: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        transitioningModeId = null,
-                        commandFeedback = CommandFeedback(
-                            title = "Mode Transition",
-                            message = error.message ?: "Failed to switch Mode.",
-                            isError = true
-                        )
-                    )
-                }
+                recordFailure(
+                    title = "Mode Transition",
+                    message = error.message ?: "Mode Transition failed.",
+                    clearTransition = true
+                )
             }
         }
     }
@@ -190,30 +208,39 @@ class DeckViewModel(
         viewModelScope.launch {
             try {
                 val result = deckTransport.executeCommand(request)
-                val details = formatCommandDetails(result.data)
+                val formattedData = formatCommandDetails(result.data)
+                val summaryDetails = listOfNotNull(
+                    result.message.takeIf { it.isNotBlank() },
+                    formattedData
+                ).joinToString(" • ").ifBlank { null }
+                val activity = RecentActivityItem(
+                    timestamp = formatActivityTimestamp(result.timestamp),
+                    title = title,
+                    outcome = if (result.success) "Success" else "Failed",
+                    details = summaryDetails,
+                    isError = !result.success
+                )
                 _uiState.update { state ->
                     val nextState = if (result.success) onSuccessState(state) else state
                     nextState.copy(
-                        commandFeedback = CommandFeedback(
-                            title = title,
-                            message = result.message.ifBlank {
-                                if (result.success) "Completed" else "Command failed"
-                            },
-                            details = details,
-                            isError = !result.success
-                        )
+                        commandFeedback = if (result.success) {
+                            null
+                        } else {
+                            CommandFeedback(
+                                title = title,
+                                message = result.message.ifBlank { "Command failed" },
+                                details = formattedData,
+                                isError = true
+                            )
+                        },
+                        recentActivity = prependActivity(state.recentActivity, activity)
                     )
                 }
             } catch (error: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        commandFeedback = CommandFeedback(
-                            title = title,
-                            message = error.message ?: "Command dispatch failed.",
-                            isError = true
-                        )
-                    )
-                }
+                recordFailure(
+                    title = title,
+                    message = error.message ?: "Command dispatch failed."
+                )
             }
         }
     }
@@ -278,6 +305,44 @@ class DeckViewModel(
         }
     }
 
+    private fun recordFailure(
+        title: String,
+        message: String,
+        clearTransition: Boolean = false
+    ) {
+        val activity = RecentActivityItem(
+            timestamp = formatActivityTimestamp(null),
+            title = title,
+            outcome = "Failed",
+            details = message,
+            isError = true
+        )
+        _uiState.update {
+            it.copy(
+                transitioningModeId = if (clearTransition) null else it.transitioningModeId,
+                commandFeedback = CommandFeedback(
+                    title = title,
+                    message = message,
+                    isError = true
+                ),
+                recentActivity = prependActivity(it.recentActivity, activity)
+            )
+        }
+    }
+
+    private fun prependActivity(
+        existing: List<RecentActivityItem>,
+        item: RecentActivityItem
+    ): List<RecentActivityItem> = (listOf(item) + existing).take(MAX_RECENT_ACTIVITY)
+
+    private fun formatActivityTimestamp(rawTimestamp: String?): String {
+        val instant = rawTimestamp
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: Instant.now()
+        return ACTIVITY_TIME_FORMATTER.format(instant.atZone(ZoneId.systemDefault()))
+    }
+
     private fun formatCommandDetails(data: Map<String, Any?>?): String? {
         if (data.isNullOrEmpty()) return null
         val machine = data["machineName"]
@@ -300,5 +365,10 @@ class DeckViewModel(
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             deckTransport.disconnect()
         }
+    }
+
+    private companion object {
+        const val MAX_RECENT_ACTIVITY = 10
+        val ACTIVITY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }

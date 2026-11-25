@@ -3,16 +3,10 @@ package com.mobilestreamdeck
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,7 +49,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppTab {
+private enum class AppScreen {
     Deck,
     Settings
 }
@@ -63,9 +57,9 @@ private enum class AppTab {
 @Composable
 private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
     val uiState by viewModel.uiState.collectAsState()
-    var selectedTab by remember {
+    var currentScreen by remember {
         mutableStateOf(
-            if (uiState.settings.pairingToken.isBlank()) AppTab.Settings else AppTab.Deck
+            if (uiState.settings.pairingToken.isBlank()) AppScreen.Settings else AppScreen.Deck
         )
     }
 
@@ -75,37 +69,23 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == AppTab.Deck,
-                    onClick = { selectedTab = AppTab.Deck },
-                    icon = { Icon(Icons.Default.Apps, contentDescription = "Deck") },
-                    label = { Text("Deck") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == AppTab.Settings,
-                    onClick = { selectedTab = AppTab.Settings },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                    label = { Text("Settings") }
-                )
-            }
-        }
-    ) { innerPadding ->
-        when (selectedTab) {
-            AppTab.Deck -> DeckScreen(
+    BackHandler(enabled = currentScreen == AppScreen.Settings) {
+        currentScreen = AppScreen.Deck
+    }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        when (currentScreen) {
+            AppScreen.Deck -> DeckScreen(
                 uiState = uiState,
                 onConnectClick = viewModel::connect,
                 onDisconnectClick = viewModel::disconnect,
-                onOpenSettingsClick = { selectedTab = AppTab.Settings },
+                onOpenSettingsClick = { currentScreen = AppScreen.Settings },
                 onSelectMode = viewModel::selectMode,
                 onQuickActionClick = viewModel::executeQuickAction,
                 onFullResetConfirm = viewModel::executeFullReset,
-                onDismissFeedback = viewModel::dismissFeedback,
-                modifier = Modifier.padding(innerPadding)
+                onDismissFeedback = viewModel::dismissFeedback
             )
-            AppTab.Settings -> SettingsScreen(
+            AppScreen.Settings -> SettingsScreen(
                 uiState = uiState,
                 onHostChange = viewModel::updateHost,
                 onPortChange = viewModel::updatePort,
@@ -113,11 +93,11 @@ private fun MobileStreamDeckApp(viewModel: DeckViewModel) {
                 onEmulatorPresetClick = viewModel::applyEmulatorPreset,
                 onSaveAndConnectClick = {
                     viewModel.saveAndConnect()
-                    selectedTab = AppTab.Deck
+                    currentScreen = AppScreen.Deck
                 },
                 onSelectLauncherPreset = viewModel::selectLauncherPreset,
                 onSaveLauncherPresetClick = viewModel::saveLauncherPreset,
-                modifier = Modifier.padding(innerPadding)
+                onBackClick = { currentScreen = AppScreen.Deck }
             )
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mobilestreamdeck.settings.AgentSettings
@@ -56,6 +58,7 @@ fun SettingsScreen(
     onSaveAndConnectClick: () -> Unit,
     onSelectLauncherPreset: (String) -> Unit = {},
     onSaveLauncherPresetClick: () -> Unit = {},
+    onBackClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showToken by remember { mutableStateOf(false) }
@@ -65,11 +68,32 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier.testTag("settings-back-button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to Deck"
+                )
+            }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
         Text(
             text = "PC Agent Connection",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
@@ -222,10 +246,97 @@ fun SettingsScreen(
                 color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
             )
         }
+
+        HorizontalDivider()
+
+        RecentActivitySection(items = uiState.recentActivity)
     }
 }
 
-@Preview(showBackground = true)
+@Composable
+private fun RecentActivitySection(items: List<RecentActivityItem>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("recent-activity-section"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Recent Activity",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        if (items.isEmpty()) {
+            Text(
+                text = "No recent actions yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            items.forEach { item ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (item.isError) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!item.details.isNullOrBlank()) {
+                                Text(
+                                    text = item.details,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = item.outcome,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (item.isError) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                            Text(
+                                text = item.timestamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Preview(widthDp = 840, heightDp = 390, showBackground = true)
 @Composable
 private fun SettingsScreenPreview() {
     MobileStreamDeckTheme {
@@ -234,6 +345,20 @@ private fun SettingsScreenPreview() {
                 settings = AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "sample-token"),
                 connectionStatus = ConnectionStatus.Connected,
                 selectedLauncherId = "ubisoft",
+                recentActivity = listOf(
+                    RecentActivityItem(
+                        timestamp = "10:15:02",
+                        title = "System Stats",
+                        outcome = "Success",
+                        details = "Host: WORKSTATION-1 • Agent RAM: 42.5 MB"
+                    ),
+                    RecentActivityItem(
+                        timestamp = "10:12:40",
+                        title = "CHIUDI TUTTO",
+                        outcome = "Success",
+                        details = "Full Reset completed: all apps closed and Deck returned to Idle."
+                    )
+                ),
                 deckConfiguration = DeckConfiguration(
                     selectedGamingLauncherId = "ubisoft",
                     launcherPresets = listOf(
@@ -249,7 +374,8 @@ private fun SettingsScreenPreview() {
             onEmulatorPresetClick = {},
             onSaveAndConnectClick = {},
             onSelectLauncherPreset = {},
-            onSaveLauncherPresetClick = {}
+            onSaveLauncherPresetClick = {},
+            onBackClick = {}
         )
     }
 }

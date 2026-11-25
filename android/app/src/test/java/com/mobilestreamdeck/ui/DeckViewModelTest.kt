@@ -237,7 +237,7 @@ class DeckViewModelTest {
     }
 
     @Test
-    fun `executeQuickAction dispatches command and surfaces success and stats feedback`() = runTest(testDispatcher) {
+    fun `executeQuickAction records recent activity with stats details and does not set success banner`() = runTest(testDispatcher) {
         val dispatched = mutableListOf<CommandRequest>()
         val transport = FakeDeckTransport(
             onExecuteCommand = { request ->
@@ -252,7 +252,8 @@ class DeckViewModelTest {
                         "agentMemoryMb" to 42.5,
                         "processorCount" to 16,
                         "uptimeMinutes" to 125.0
-                    )
+                    ),
+                    timestamp = "2026-11-25T10:00:00Z"
                 )
             }
         )
@@ -271,15 +272,55 @@ class DeckViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf(statsButton.command), dispatched)
-        val feedback = viewModel.uiState.value.commandFeedback
-        assertEquals("System Stats", feedback?.title)
-        assertEquals("System stats for WORKSTATION-1", feedback?.message)
-        assertEquals(false, feedback?.isError)
-        assertTrue(feedback?.details?.contains("WORKSTATION-1") == true)
-        assertTrue(feedback?.details?.contains("42.5") == true)
-
-        viewModel.dismissFeedback()
         assertNull(viewModel.uiState.value.commandFeedback)
+
+        val history = viewModel.uiState.value.recentActivity
+        assertEquals(1, history.size)
+        val entry = history.first()
+        assertEquals("System Stats", entry.title)
+        assertEquals("Success", entry.outcome)
+        assertEquals(false, entry.isError)
+        assertTrue(entry.timestamp.isNotBlank())
+        assertTrue(entry.details?.contains("WORKSTATION-1") == true)
+        assertTrue(entry.details?.contains("42.5") == true)
+    }
+
+    @Test
+    fun `executeQuickAction caps recent activity at 10 items with newest first`() = runTest(testDispatcher) {
+        var counter = 0
+        val transport = FakeDeckTransport(
+            onExecuteCommand = { request ->
+                counter++
+                CommandResult(
+                    commandId = "cmd-$counter",
+                    action = request.action,
+                    success = true,
+                    message = "Done $counter",
+                    timestamp = "2026-11-25T10:00:${counter.toString().padStart(2, '0')}Z"
+                )
+            }
+        )
+        val repo = FakeSettingsRepository(AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "tok"))
+        val viewModel = DeckViewModel(repo, transport)
+
+        repeat(12) { index ->
+            val num = index + 1
+            viewModel.executeQuickAction(
+                DeckButton(
+                    id = "btn-$num",
+                    label = "Action $num",
+                    icon = "bolt",
+                    command = CommandRequest(action = "Action$num"),
+                    order = num
+                )
+            )
+        }
+        advanceUntilIdle()
+
+        val history = viewModel.uiState.value.recentActivity
+        assertEquals(10, history.size)
+        assertEquals("Action 12", history.first().title)
+        assertEquals("Action 3", history.last().title)
     }
 
     @Test
@@ -412,9 +453,12 @@ class DeckViewModelTest {
         val ui = viewModel.uiState.value
         assertEquals("idle", ui.deckState?.activeModeId)
         assertEquals("Idle", ui.activeMode?.name)
-        assertEquals("CHIUDI TUTTO", ui.commandFeedback?.title)
-        assertEquals(false, ui.commandFeedback?.isError)
-        assertTrue(ui.commandFeedback?.message?.contains("Full Reset completed") == true)
+        assertNull(ui.commandFeedback)
+        val entry = ui.recentActivity.firstOrNull()
+        assertEquals("CHIUDI TUTTO", entry?.title)
+        assertEquals("Success", entry?.outcome)
+        assertEquals(false, entry?.isError)
+        assertTrue(entry?.details?.contains("Full Reset completed") == true)
     }
 }
 

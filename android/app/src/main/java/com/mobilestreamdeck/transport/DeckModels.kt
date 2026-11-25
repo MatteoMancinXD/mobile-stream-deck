@@ -6,6 +6,10 @@ object DeckModeIds {
 
 object CommandActions {
     const val FULL_RESET = "FullReset"
+    const val LOCK_SCREEN = "LockScreen"
+    const val SLEEP_PC = "SleepPc"
+    const val RESTART_PC = "RestartPc"
+    const val SHUTDOWN_PC = "ShutdownPc"
 }
 
 /**

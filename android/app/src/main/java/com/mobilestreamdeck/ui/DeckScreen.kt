@@ -1,23 +1,46 @@
 package com.mobilestreamdeck.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -25,7 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,14 +63,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mobilestreamdeck.settings.AgentSettings
-import com.mobilestreamdeck.transport.AudioDeviceInfo
 import com.mobilestreamdeck.transport.CommandActions
 import com.mobilestreamdeck.transport.CommandRequest
 import com.mobilestreamdeck.transport.ConnectionStatus
@@ -55,6 +81,10 @@ import com.mobilestreamdeck.transport.DeckButton
 import com.mobilestreamdeck.transport.DeckModeSummary
 import com.mobilestreamdeck.transport.DeckState
 import com.mobilestreamdeck.ui.theme.MobileStreamDeckTheme
+
+private const val GRID_COLUMNS = 5
+private const val GRID_ROWS = 3
+private const val MAX_GRID_BUTTONS = GRID_COLUMNS * GRID_ROWS
 
 private enum class FullResetConfirmationStep {
     None,
@@ -74,346 +104,304 @@ fun DeckScreen(
     onDismissFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var confirmationStep by remember { mutableStateOf(FullResetConfirmationStep.None) }
+    var fullResetStep by remember { mutableStateOf(FullResetConfirmationStep.None) }
+    var pendingPowerAction by remember { mutableStateOf<DeckButton?>(null) }
 
-    Column(
+    val state = uiState.deckState
+    val activeModeLabel = when {
+        uiState.transitioningModeId != null -> "Transitioning..."
+        state == null -> "Offline"
+        else -> uiState.activeMode?.name ?: state.activeModeId
+    }
+
+    Row(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ConnectionStatusCard(
+        LeftControlColumn(
             status = uiState.connectionStatus,
-            hostSummary = "${uiState.settings.host}:${uiState.settings.port}",
-            onConnectClick = onConnectClick,
-            onDisconnectClick = onDisconnectClick,
-            onOpenSettingsClick = onOpenSettingsClick
+            activeModeLabel = activeModeLabel,
+            modes = state?.availableModes.orEmpty(),
+            transitioningModeId = uiState.transitioningModeId,
+            canFullReset = state != null,
+            onReconnectClick = onConnectClick,
+            onOpenSettingsClick = onOpenSettingsClick,
+            onSelectMode = onSelectMode,
+            onFullResetClick = { fullResetStep = FullResetConfirmationStep.Step1 },
+            modifier = Modifier
+                .width(196.dp)
+                .fillMaxHeight()
         )
 
-        val state = uiState.deckState
-        if (state == null) {
-            EmptyDeckPlaceholder(
-                status = uiState.connectionStatus,
-                onOpenSettingsClick = onOpenSettingsClick,
-                onConnectClick = onConnectClick,
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            ActiveModeBanner(
-                activeMode = uiState.activeMode,
-                activeModeId = state.activeModeId,
-                audioDevice = state.activeAudioDevice,
-                transitioningModeId = uiState.transitioningModeId
-            )
-
-            AvailableModesRow(
-                modes = state.availableModes,
-                transitioningModeId = uiState.transitioningModeId,
-                onSelectMode = onSelectMode
-            )
-
-            uiState.commandFeedback?.let { feedback ->
-                CommandFeedbackBanner(
-                    feedback = feedback,
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            uiState.commandFeedback?.takeIf { it.isError }?.let { errorFeedback ->
+                DeckErrorNotice(
+                    feedback = errorFeedback,
                     onDismiss = onDismissFeedback
                 )
             }
 
-            val quickActions = state.buttons
-                .filterNot { it.command.action.equals(CommandActions.FULL_RESET, ignoreCase = true) }
-                .sortedBy { it.order }
+            if (state == null) {
+                EmptyDeckPlaceholder(
+                    status = uiState.connectionStatus,
+                    onOpenSettingsClick = onOpenSettingsClick,
+                    onConnectClick = onConnectClick,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                val gridButtons = state.buttons
+                    .filterNot { it.command.action.equals(CommandActions.FULL_RESET, ignoreCase = true) }
+                    .sortedBy { it.order }
+                    .take(MAX_GRID_BUTTONS)
 
-            Text(
-                text = "Quick Actions (${quickActions.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 140.dp),
-                contentPadding = PaddingValues(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(
-                    items = quickActions,
-                    key = { it.id }
-                ) { button ->
-                    DeckButtonTile(
-                        button = button,
-                        onClick = { onQuickActionClick(button) }
-                    )
-                }
+                DeckButtonGrid(
+                    buttons = gridButtons,
+                    onButtonClick = { button ->
+                        if (requiresOneStepConfirmation(button.command.action)) {
+                            pendingPowerAction = button
+                        } else {
+                            onQuickActionClick(button)
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
             }
-
-            FullResetSection(
-                onClick = { confirmationStep = FullResetConfirmationStep.Step1 }
-            )
         }
     }
 
+    pendingPowerAction?.let { powerButton ->
+        PowerActionConfirmationDialog(
+            button = powerButton,
+            onDismiss = { pendingPowerAction = null },
+            onConfirm = {
+                pendingPowerAction = null
+                onQuickActionClick(powerButton)
+            }
+        )
+    }
+
     FullResetConfirmationDialogs(
-        step = confirmationStep,
-        onAdvanceToStep2 = { confirmationStep = FullResetConfirmationStep.Step2 },
-        onDismiss = { confirmationStep = FullResetConfirmationStep.None },
+        step = fullResetStep,
+        onAdvanceToStep2 = { fullResetStep = FullResetConfirmationStep.Step2 },
+        onDismiss = { fullResetStep = FullResetConfirmationStep.None },
         onConfirmFinal = {
-            confirmationStep = FullResetConfirmationStep.None
+            fullResetStep = FullResetConfirmationStep.None
             onFullResetConfirm()
         }
     )
 }
 
-private data class ConnectionStatusUi(
-    val badgeLabel: String,
-    val badgeColor: Color,
-    val errorDetail: String? = null,
-    val emptyMessage: String
-)
+@Composable
+private fun LeftControlColumn(
+    status: ConnectionStatus,
+    activeModeLabel: String,
+    modes: List<DeckModeSummary>,
+    transitioningModeId: String?,
+    canFullReset: Boolean,
+    onReconnectClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    onSelectMode: (String) -> Unit,
+    onFullResetClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MinimalDeckHeader(
+                status = status,
+                activeModeLabel = activeModeLabel,
+                onReconnectClick = onReconnectClick,
+                onOpenSettingsClick = onOpenSettingsClick
+            )
 
-private fun ConnectionStatus.toUi(): ConnectionStatusUi = when (this) {
-    ConnectionStatus.Connected -> ConnectionStatusUi(
-        badgeLabel = "Connected",
-        badgeColor = Color(0xFF22C55E),
-        emptyMessage = "Connected. Waiting for DeckState..."
-    )
-    ConnectionStatus.Connecting -> ConnectionStatusUi(
-        badgeLabel = "Connecting",
-        badgeColor = Color(0xFFF59E0B),
-        emptyMessage = "Connecting to PC Agent..."
-    )
-    ConnectionStatus.Disconnected -> ConnectionStatusUi(
-        badgeLabel = "Disconnected",
-        badgeColor = Color(0xFF94A3B8),
-        emptyMessage = "Not connected to PC Agent yet."
-    )
-    is ConnectionStatus.AuthError -> ConnectionStatusUi(
-        badgeLabel = "Auth Error",
-        badgeColor = Color(0xFFEF4444),
-        errorDetail = message,
-        emptyMessage = "Check your Pairing Token in Settings."
-    )
-    is ConnectionStatus.Error -> ConnectionStatusUi(
-        badgeLabel = "Error",
-        badgeColor = Color(0xFFEF4444),
-        errorDetail = message,
-        emptyMessage = "Could not reach PC Agent. Verify host, port, and that the agent is running."
-    )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            ) {
+                modes.take(4).forEach { mode ->
+                    val isTransitioning = transitioningModeId?.equals(mode.id, ignoreCase = true) == true
+                    FilterChip(
+                        selected = mode.isActive,
+                        enabled = transitioningModeId == null,
+                        onClick = { onSelectMode(mode.id) },
+                        leadingIcon = if (isTransitioning) {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .testTag("mode-progress-${mode.id.lowercase()}"),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        label = {
+                            Text(
+                                text = mode.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (mode.isActive) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .testTag("mode-chip-${mode.id.lowercase()}")
+                    )
+                }
+            }
+
+            Button(
+                onClick = onFullResetClick,
+                enabled = canFullReset,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .testTag("full-reset-button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PowerSettingsNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "CHIUDI TUTTO",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun ConnectionStatusCard(
+private fun MinimalDeckHeader(
     status: ConnectionStatus,
-    hostSummary: String,
-    onConnectClick: () -> Unit,
-    onDisconnectClick: () -> Unit,
+    activeModeLabel: String,
+    onReconnectClick: () -> Unit,
     onOpenSettingsClick: () -> Unit
 ) {
     val statusUi = status.toUi()
+    val canTapToReconnect = status == ConnectionStatus.Disconnected ||
+        status is ConnectionStatus.AuthError ||
+        status is ConnectionStatus.Error
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(statusUi.dotColor)
+                .clickable(
+                    enabled = canTapToReconnect,
+                    role = Role.Button,
+                    onClickLabel = "Reconnect to PC Agent",
+                    onClick = onReconnectClick
+                )
+                .testTag("connection-status-dot")
+        )
+
+        Text(
+            text = activeModeLabel,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("active-mode-indicator")
+        )
+
+        IconButton(
+            onClick = onOpenSettingsClick,
+            modifier = Modifier
+                .size(32.dp)
+                .testTag("open-settings-button")
         ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "Settings",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeckButtonGrid(
+    buttons: List<DeckButton>,
+    onButtonClick: (DeckButton) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.testTag("deck-grid"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        for (rowIndex in 0 until GRID_ROWS) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "PC Agent",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = hostSummary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Surface(
-                    color = statusUi.badgeColor.copy(alpha = 0.18f),
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Text(
-                        text = statusUi.badgeLabel,
-                        color = statusUi.badgeColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (statusUi.errorDetail != null) {
-                Text(
-                    text = statusUi.errorDetail,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (status == ConnectionStatus.Connected || status == ConnectionStatus.Connecting) {
-                    OutlinedButton(onClick = onDisconnectClick) {
-                        Text("Disconnect")
-                    }
-                } else {
-                    Button(onClick = onConnectClick) {
-                        Text("Connect")
-                    }
-                }
-                OutlinedButton(onClick = onOpenSettingsClick) {
-                    Text("Settings")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActiveModeBanner(
-    activeMode: DeckModeSummary?,
-    activeModeId: String,
-    audioDevice: AudioDeviceInfo?,
-    transitioningModeId: String?
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = if (transitioningModeId != null) "Transitioning Mode..." else "Active Mode",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-            )
-            Text(
-                text = activeMode?.name ?: activeModeId,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            if (!activeMode?.description.isNullOrBlank()) {
-                Text(
-                    text = activeMode!!.description!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                )
-            }
-            if (audioDevice != null) {
-                Text(
-                    text = "Audio: ${audioDevice.name}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AvailableModesRow(
-    modes: List<DeckModeSummary>,
-    transitioningModeId: String?,
-    onSelectMode: (String) -> Unit
-) {
-    if (modes.isEmpty()) return
-
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        modes.forEach { mode ->
-            val isTransitioning = transitioningModeId?.equals(mode.id, ignoreCase = true) == true
-            FilterChip(
-                selected = mode.isActive,
-                enabled = transitioningModeId == null,
-                onClick = { onSelectMode(mode.id) },
-                leadingIcon = if (isTransitioning) {
-                    {
-                        CircularProgressIndicator(
+                for (colIndex in 0 until GRID_COLUMNS) {
+                    val itemIndex = rowIndex * GRID_COLUMNS + colIndex
+                    val button = buttons.getOrNull(itemIndex)
+                    if (button != null) {
+                        DeckButtonTile(
+                            button = button,
+                            onClick = { onButtonClick(button) },
                             modifier = Modifier
-                                .size(16.dp)
-                                .testTag("mode-progress-${mode.id.lowercase()}"),
-                            strokeWidth = 2.dp
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    } else {
+                        Spacer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         )
                     }
-                } else {
-                    null
-                },
-                label = { Text(mode.name) },
-                modifier = Modifier.testTag("mode-chip-${mode.id.lowercase()}")
-            )
-        }
-    }
-}
-
-@Composable
-private fun CommandFeedbackBanner(
-    feedback: CommandFeedback,
-    onDismiss: () -> Unit
-) {
-    val containerColor = if (feedback.isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
-    }
-    val contentColor = if (feedback.isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = feedback.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor
-                )
-                Text(
-                    text = feedback.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor
-                )
-                if (!feedback.details.isNullOrBlank()) {
-                    Text(
-                        text = feedback.details,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = contentColor.copy(alpha = 0.9f)
-                    )
                 }
-            }
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Dismiss feedback",
-                    tint = contentColor
-                )
             }
         }
     }
@@ -422,38 +410,84 @@ private fun CommandFeedbackBanner(
 @Composable
 private fun DeckButtonTile(
     button: DeckButton,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val accentColor = remember(button.accentColorHex) {
+        parseHexColorOrNull(button.accentColorHex)
+    }
+    val borderColor = accentColor?.copy(alpha = 0.45f) ?: Color.Transparent
+
     Card(
         onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(92.dp)
+        modifier = modifier
+            .border(width = 1.dp, color = borderColor, shape = RoundedCornerShape(12.dp))
+            .testTag("deck-tile-${button.id}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Icon(
+                imageVector = resolveDeckButtonIcon(button),
+                contentDescription = button.label,
+                tint = accentColor ?: MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(30.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = button.label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                shape = MaterialTheme.shapes.small
+        }
+    }
+}
+
+@Composable
+private fun DeckErrorNotice(
+    feedback: CommandFeedback,
+    onDismiss: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("deck-error-notice")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${feedback.title}: ${feedback.message}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
             ) {
-                Text(
-                    text = button.command.action,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss error",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -475,7 +509,8 @@ private fun EmptyDeckPlaceholder(
         Text(
             text = status.toUi().emptyMessage,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -490,31 +525,38 @@ private fun EmptyDeckPlaceholder(
 }
 
 @Composable
-private fun FullResetSection(onClick: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HorizontalDivider()
-        Button(
-            onClick = onClick,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("full-reset-button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.PowerSettingsNew,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.size(8.dp))
-            Text(
-                text = "CHIUDI TUTTO",
-                fontWeight = FontWeight.Bold
-            )
+private fun PowerActionConfirmationDialog(
+    button: DeckButton,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val actionLabel = button.label.ifBlank { button.command.action }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("power-confirm-dialog"),
+        title = { Text("Confirm $actionLabel") },
+        text = { Text("Are you sure you want to $actionLabel your PC now?") },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("power-confirm-button")
+            ) {
+                Text("Confirm")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("power-cancel-button")
+            ) {
+                Text("Cancel")
+            }
         }
-    }
+    )
 }
 
 @Composable
@@ -589,29 +631,104 @@ private fun FullResetConfirmationDialogs(
     }
 }
 
-@Preview(showBackground = true)
+private fun requiresOneStepConfirmation(action: String): Boolean =
+    action.equals(CommandActions.RESTART_PC, ignoreCase = true) ||
+        action.equals(CommandActions.SHUTDOWN_PC, ignoreCase = true)
+
+private fun resolveDeckButtonIcon(button: DeckButton): ImageVector =
+    when (button.icon.lowercase()) {
+        "volume_down" -> Icons.AutoMirrored.Filled.VolumeDown
+        "volume_up" -> Icons.AutoMirrored.Filled.VolumeUp
+        "volume_off" -> Icons.AutoMirrored.Filled.VolumeOff
+        "skip_previous" -> Icons.Default.SkipPrevious
+        "play_pause" -> Icons.Default.PlayArrow
+        "skip_next" -> Icons.Default.SkipNext
+        "cleaning_services" -> Icons.Default.CleaningServices
+        "monitoring" -> Icons.Default.Analytics
+        "lock" -> Icons.Default.Lock
+        "bedtime" -> Icons.Default.Bedtime
+        "restart_alt" -> Icons.Default.RestartAlt
+        "power_settings_new" -> Icons.Default.PowerSettingsNew
+        "terminal" -> Icons.Default.Terminal
+        "mic_off" -> Icons.Default.MicOff
+        "chat" -> Icons.AutoMirrored.Filled.Chat
+        "music_note" -> Icons.Default.MusicNote
+        "videogame_asset" -> Icons.Default.VideogameAsset
+        "edit_note" -> Icons.Default.EditNote
+        "calculate" -> Icons.Default.Calculate
+        "desktop_windows" -> Icons.Default.DesktopWindows
+        else -> Icons.Default.Bolt
+    }
+
+private fun parseHexColorOrNull(hex: String?): Color? {
+    val clean = hex?.trim()?.removePrefix("#") ?: return null
+    if (clean.length != 6 && clean.length != 8) return null
+    val value = clean.toLongOrNull(16) ?: return null
+    val argb = if (clean.length == 6) (0xFF000000L or value) else value
+    return Color(argb)
+}
+
+private data class ConnectionStatusUi(
+    val dotColor: Color,
+    val emptyMessage: String
+)
+
+private fun ConnectionStatus.toUi(): ConnectionStatusUi = when (this) {
+    ConnectionStatus.Connected -> ConnectionStatusUi(
+        dotColor = Color(0xFF22C55E),
+        emptyMessage = "Connected. Waiting for DeckState..."
+    )
+    ConnectionStatus.Connecting -> ConnectionStatusUi(
+        dotColor = Color(0xFFF59E0B),
+        emptyMessage = "Connecting to PC Agent..."
+    )
+    ConnectionStatus.Disconnected -> ConnectionStatusUi(
+        dotColor = Color(0xFFEF4444),
+        emptyMessage = "Not connected to PC Agent. Tap Retry or the red status dot."
+    )
+    is ConnectionStatus.AuthError -> ConnectionStatusUi(
+        dotColor = Color(0xFFEF4444),
+        emptyMessage = "Authentication failed. Check your Pairing Token in Settings."
+    )
+    is ConnectionStatus.Error -> ConnectionStatusUi(
+        dotColor = Color(0xFFEF4444),
+        emptyMessage = "Could not reach PC Agent. Verify host, port, and that the agent is running."
+    )
+}
+
+@Preview(widthDp = 840, heightDp = 390, showBackground = true)
 @Composable
-private fun DeckScreenConnectedPreview() {
+private fun DeckScreenLandscapePreview() {
     MobileStreamDeckTheme {
         DeckScreen(
             uiState = DeckUiState(
                 settings = AgentSettings(host = "10.0.2.2", port = 5284, pairingToken = "demo"),
                 connectionStatus = ConnectionStatus.Connected,
                 deckState = DeckState(
-                    activeModeId = "dev",
+                    activeModeId = "gaming",
                     availableModes = listOf(
-                        DeckModeSummary(id = "idle", name = "Idle", icon = "home", isActive = false),
-                        DeckModeSummary(id = "dev", name = "DEV", icon = "code", description = "Coding & terminal", isActive = true),
-                        DeckModeSummary(id = "gaming", name = "Gaming", icon = "sports_esports", isActive = false)
+                        DeckModeSummary("idle", "Idle", "home", isActive = false),
+                        DeckModeSummary("gaming", "Gaming", "sports_esports", isActive = true),
+                        DeckModeSummary("dev", "DEV", "code", isActive = false),
+                        DeckModeSummary("studio", "Studio", "school", isActive = false)
                     ),
                     buttons = listOf(
-                        DeckButton("1", "Volume +", "volume_up", CommandRequest("VolumeUp"), order = 1),
-                        DeckButton("2", "Volume -", "volume_down", CommandRequest("VolumeDown"), order = 2),
-                        DeckButton("3", "Clean PC", "cleaning_services", CommandRequest("Clean"), order = 3),
-                        DeckButton("4", "CHIUDI TUTTO", "power_settings_new", CommandRequest("FullReset"), order = 4)
-                    ),
-                    updatedAt = "2026-11-24T16:00:00Z",
-                    activeAudioDevice = AudioDeviceInfo("spk", "Desktop Speakers", isDefault = true)
+                        DeckButton("vol-down", "Volume -", "volume_down", CommandRequest("VolumeDown"), order = 1, accentColorHex = "#38BDF8"),
+                        DeckButton("vol-up", "Volume +", "volume_up", CommandRequest("VolumeUp"), order = 2, accentColorHex = "#38BDF8"),
+                        DeckButton("vol-mute", "Mute", "volume_off", CommandRequest("VolumeMute"), order = 3, accentColorHex = "#F43F5E"),
+                        DeckButton("media-prev", "Prev", "skip_previous", CommandRequest("MediaPrevious"), order = 4, accentColorHex = "#10B981"),
+                        DeckButton("media-play", "Play/Pause", "play_pause", CommandRequest("MediaPlayPause"), order = 5, accentColorHex = "#10B981"),
+                        DeckButton("media-next", "Next", "skip_next", CommandRequest("MediaNext"), order = 6, accentColorHex = "#10B981"),
+                        DeckButton("game-discord", "Discord", "chat", CommandRequest("LaunchApp"), order = 30, accentColorHex = "#6366F1"),
+                        DeckButton("game-spotify", "Spotify", "music_note", CommandRequest("LaunchApp"), order = 31, accentColorHex = "#22C55E"),
+                        DeckButton("game-overlay", "Game Bar", "videogame_asset", CommandRequest("KeyCombo"), order = 32, accentColorHex = "#6366F1"),
+                        DeckButton("sys-clean", "Clean", "cleaning_services", CommandRequest("Clean"), order = 80, accentColorHex = "#10B981"),
+                        DeckButton("sys-stats", "System Stats", "monitoring", CommandRequest("GetSystemStats"), order = 90, accentColorHex = "#A855F7"),
+                        DeckButton("sys-lock", "Lock PC", "lock", CommandRequest(CommandActions.LOCK_SCREEN), order = 99, accentColorHex = "#EF4444"),
+                        DeckButton("sys-sleep", "Sleep", "bedtime", CommandRequest(CommandActions.SLEEP_PC), order = 100, accentColorHex = "#6366F1"),
+                        DeckButton("sys-restart", "Restart", "restart_alt", CommandRequest(CommandActions.RESTART_PC), order = 101, accentColorHex = "#F59E0B"),
+                        DeckButton("sys-shutdown", "Shutdown", "power_settings_new", CommandRequest(CommandActions.SHUTDOWN_PC), order = 102, accentColorHex = "#EF4444")
+                    )
                 )
             ),
             onConnectClick = {},
